@@ -11,12 +11,17 @@ data class MapPin(
     val point: GeoPoint,
     val color: Int,
     val visits: Int,
+    val dimmed: Boolean = false,
+    val highlighted: Boolean = false,
+    val label: String = "",
+    val badgeText: String = "",
 )
 
 /** Imperative handle to the map, created by a [MapProvider]. */
 @Stable
 interface MapController {
     fun animateTo(point: GeoPoint, zoom: Float? = null, durationMs: Long = 450)
+    fun fitBounds(points: List<GeoPoint>, paddingPx: Int = 140, durationMs: Long = 600)
     /** Pixel (in the map view) the camera target sits at; the center pin is drawn at the same spot. */
     fun setTargetAnchor(xPx: Int, yPx: Int)
     /** Play a drop animation on the pin for [placeId] (after saving an expense). */
@@ -40,14 +45,21 @@ interface MapProvider {
         modifier: Modifier,
         initial: GeoPoint,
         darkTheme: Boolean,
+        satellite: Boolean = false,
         pins: List<MapPin>,
+        routePoints: List<GeoPoint> = emptyList(),
+        movingPoint: GeoPoint? = null,
+        routeColor: Int = 0xFF1F6FEB.toInt(),
         myLocation: GeoPoint?,
         events: MapEvents,
         onReady: (MapController) -> Unit,
     )
 }
 
+data class LocationResult(val point: GeoPoint, val city: String = "")
+
 interface LocationProvider {
     /** One-shot current location in the map's datum, or null on failure/timeout. */
     suspend fun current(): GeoPoint?
+    suspend fun currentWithCity(): LocationResult? = current()?.let { LocationResult(it) }
 }

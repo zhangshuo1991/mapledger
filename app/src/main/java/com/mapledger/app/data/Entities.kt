@@ -1,5 +1,6 @@
 package com.mapledger.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -15,6 +16,7 @@ data class Expense(
     val lat: Double,
     val lng: Double,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "") val note: String = "",
 )
 
 /** The category a user chose for a place; reused next time they record there. */

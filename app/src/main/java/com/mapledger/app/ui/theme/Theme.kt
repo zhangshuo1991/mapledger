@@ -5,45 +5,97 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.mapledger.app.data.AccentPreset
+import com.mapledger.app.data.ThemeMode
 
-/** Design tokens. One accent, quiet neutrals. */
+/** Design tokens for Material 3 Expressive Glassmorphism. */
 @Immutable
 data class Palette(
     val accent: Color,
     val onAccent: Color,
-    val bg: Color,          // screen background
-    val surface: Color,     // sheets, cards
-    val surface2: Color,    // keys, chips, inputs
+    val bg: Color,
+    val surface: Color,
+    val surface2: Color,
     val text: Color,
-    val text2: Color,       // secondary
-    val text3: Color,       // tertiary / hints
+    val text2: Color,
+    val text3: Color,
     val hairline: Color,
     val scrim: Color,
     val danger: Color,
     val dark: Boolean,
+    val glassBg: Color,
+    val glassBgStrong: Color,
+    val glassBorderStart: Color,
+    val glassBorderEnd: Color,
+    val ambient1: Color,
+    val ambient2: Color,
+    val ambient3: Color,
 )
 
-val LightPalette = Palette(
-    accent = Color(0xFF1F6FEB), onAccent = Color.White,
-    bg = Color(0xFFF6F6F8), surface = Color(0xFFFFFFFF), surface2 = Color(0xFFF1F1F4),
-    text = Color(0xFF111114), text2 = Color(0xFF6B6B74), text3 = Color(0xFFA5A5AE),
-    hairline = Color(0x14000000), scrim = Color(0x52000000), danger = Color(0xFFE5484D), dark = false,
-)
+fun paletteFor(dark: Boolean, accentPreset: AccentPreset = AccentPreset.BLUE): Palette {
+    val accent = Color(if (dark) accentPreset.darkColor else accentPreset.lightColor)
+    return if (dark) {
+        Palette(
+            accent = accent,
+            onAccent = Color.White,
+            bg = Color(0xFF0A0B0F),
+            surface = Color(0xFF17181E),
+            surface2 = Color(0xFF24262F),
+            text = Color(0xFFF5F6FA),
+            text2 = Color(0xFFA0A3B1),
+            text3 = Color(0xFF6B6E7D),
+            hairline = Color(0x22FFFFFF),
+            scrim = Color(0x8C000000),
+            danger = Color(0xFFFF6369),
+            dark = true,
+            glassBg = Color(0xB8181A22),
+            glassBgStrong = Color(0xD6161820),
+            glassBorderStart = Color(0x42FFFFFF),
+            glassBorderEnd = Color(0x14FFFFFF),
+            ambient1 = accent.copy(alpha = 0.24f),
+            ambient2 = Color(0xFF7C3AED).copy(alpha = 0.16f),
+            ambient3 = Color(0xFF0EA5E9).copy(alpha = 0.14f),
+        )
+    } else {
+        Palette(
+            accent = accent,
+            onAccent = Color.White,
+            bg = Color(0xFFF3F5FA),
+            surface = Color(0xFFFFFFFF),
+            surface2 = Color(0xFFEEF1F7),
+            text = Color(0xFF101218),
+            text2 = Color(0xFF5F6575),
+            text3 = Color(0xFF989EAE),
+            hairline = Color(0x16000000),
+            scrim = Color(0x52000000),
+            danger = Color(0xFFE5484D),
+            dark = false,
+            glassBg = Color(0xBDFFFFFF),
+            glassBgStrong = Color(0xDCFFFFFF),
+            glassBorderStart = Color(0xCCFFFFFF),
+            glassBorderEnd = Color(0x3DFFFFFF),
+            ambient1 = accent.copy(alpha = 0.18f),
+            ambient2 = Color(0xFF8B5CF6).copy(alpha = 0.12f),
+            ambient3 = Color(0xFF06B6D4).copy(alpha = 0.12f),
+        )
+    }
+}
 
-val DarkPalette = Palette(
-    accent = Color(0xFF4C8DFF), onAccent = Color.White,
-    bg = Color(0xFF0B0B0D), surface = Color(0xFF1A1A1E), surface2 = Color(0xFF26262B),
-    text = Color(0xFFF4F4F6), text2 = Color(0xFF9D9DA6), text3 = Color(0xFF66666E),
-    hairline = Color(0x1FFFFFFF), scrim = Color(0x8C000000), danger = Color(0xFFFF6369), dark = true,
-)
+val LightPalette = paletteFor(dark = false)
+val DarkPalette = paletteFor(dark = true)
 
 val LocalPalette = staticCompositionLocalOf { LightPalette }
+val LocalBlurEnabled = staticCompositionLocalOf { true }
+val LocalHapticsEnabled = staticCompositionLocalOf { true }
 
 object Type {
     val hero = TextStyle(fontSize = 44.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp)
@@ -56,11 +108,22 @@ object Type {
 }
 
 @Composable
-fun MapLedgerTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val p = if (dark) DarkPalette else LightPalette
-    // The activity handles uiMode changes itself (no relaunch), so keep system-bar icon contrast in sync here.
-    val view = androidx.compose.ui.platform.LocalView.current
-    if (!view.isInEditMode) androidx.compose.runtime.SideEffect {
+fun MapLedgerTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    accent: AccentPreset = AccentPreset.BLUE,
+    blurEnabled: Boolean = true,
+    hapticsEnabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val p = paletteFor(dark, accent)
+    val view = LocalView.current
+    if (!view.isInEditMode) SideEffect {
         val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
         androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = !dark
@@ -69,7 +132,11 @@ fun MapLedgerTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable (
     }
     val scheme = if (dark) darkColorScheme(primary = p.accent, background = p.bg, surface = p.surface)
     else lightColorScheme(primary = p.accent, background = p.bg, surface = p.surface)
-    androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides p) {
+    CompositionLocalProvider(
+        LocalPalette provides p,
+        LocalBlurEnabled provides blurEnabled,
+        LocalHapticsEnabled provides hapticsEnabled,
+    ) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
 }

@@ -26,13 +26,23 @@ import androidx.compose.ui.unit.dp
 import com.mapledger.app.data.Category
 import java.text.DecimalFormat
 
-fun View.tick() = performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-fun View.confirm() = performHapticFeedback(
-    if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS
-)
-fun View.reject() = performHapticFeedback(
-    if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
-)
+fun View.hapticTick(enabled: Boolean = true) {
+    if (enabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+}
+fun View.hapticConfirm(enabled: Boolean = true) {
+    if (enabled) performHapticFeedback(
+        if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS
+    )
+}
+fun View.hapticReject(enabled: Boolean = true) {
+    if (enabled) performHapticFeedback(
+        if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+    )
+}
+
+fun View.tick() = hapticTick(true)
+fun View.confirm() = hapticConfirm(true)
+fun View.reject() = hapticReject(true)
 
 /** Springy press feedback: scales down while pressed, overshoots back on release. */
 fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float = 0.94f): Modifier = composed {

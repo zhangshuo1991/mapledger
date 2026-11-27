@@ -20,8 +20,8 @@ android {
         applicationId = "com.mapledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         manifestPlaceholders["AMAP_KEY"] = amapKey
         // Amap ships ARM-only native libs. arm64-v8a covers every current phone; pass -PwithArmv7 to also
         // package 32-bit ARM for old devices. x86_64 emulators run the arm64 libs via ARM translation.
@@ -91,6 +91,11 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Haze backdrop blur for Material 3 Expressive glassmorphism (API 31+ RenderEffect, API 26-30 translucent fallback)
+    implementation("dev.chrisbanes.haze:haze:1.5.2")
     // Amap (高德) 3D map + location + search, combined artifact
     implementation("com.amap.api:3dmap-location-search:11.3.100_loc11.3.101_sea9.8.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

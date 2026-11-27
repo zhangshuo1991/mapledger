@@ -8,6 +8,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mapledger.app.data.SettingsRepository
 import com.mapledger.app.map.amap.AmapPrivacy
 import com.mapledger.app.ui.AppRoot
 import com.mapledger.app.ui.screens.PrivacyScreen
@@ -20,8 +22,15 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        val settingsRepo = SettingsRepository.get(this)
         setContent {
-            MapLedgerTheme {
+            val settings by settingsRepo.settings.collectAsStateWithLifecycle()
+            MapLedgerTheme(
+                themeMode = settings.themeMode,
+                accent = settings.accent,
+                blurEnabled = settings.glassBlurEnabled,
+                hapticsEnabled = settings.hapticsEnabled,
+            ) {
                 var agreed by remember { mutableStateOf(AmapPrivacy.isAgreed(this)) }
                 Crossfade(agreed, animationSpec = tween(320), label = "gate") { ok ->
                     if (ok) AppRoot()

@@ -8,6 +8,9 @@ import com.amap.api.services.geocoder.GeocodeResult
 import com.amap.api.services.geocoder.GeocodeSearch
 import com.amap.api.services.geocoder.RegeocodeQuery
 import com.amap.api.services.geocoder.RegeocodeResult
+import com.amap.api.services.help.Inputtips
+import com.amap.api.services.help.InputtipsQuery
+import com.amap.api.services.help.Tip
 import com.amap.api.services.poisearch.PoiResult
 import com.amap.api.services.poisearch.PoiSearch
 import com.mapledger.app.data.Category
@@ -32,6 +35,91 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
         val key = "%.3f,%.3f,%d".format(center.lat, center.lng, radiusM)
         val items = cache.get(key) ?: search(center, radiusM).also { cache.put(key, it) }
         return items.map { it.toPlace(center) }.sortedBy { it.distanceM }
+    }
+
+    override suspend fun searchKeyword(keyword: String, center: GeoPoint?, city: String): List<Place> {
+        val q = keyword.trim()
+        if (q.isEmpty()) return emptyList()
+
+        val collected = LinkedHashMap<String, Place>()
+        fun addAll(list: List<Place>) {
+            for (p in list) {
+                collected.putIfAbsent(p.id, p)
+            }
+        }
+
+        // 1. Bounded distance-sorted POI search around current map/user center (50km).
+        if (center != null) {
+            val nearbyMatches = runCatching { keywordPoiSearch(q, center, "", radiusM = 50_000) }.getOrNull().orEmpty()
+            addAll(nearbyMatches.mapNotNull { item ->
+                val ll = item.latLonPoint ?: return@mapNotNull null
+                val p = GeoPoint(ll.latitude, ll.longitude)
+                item.toPlace(center).copy(distanceM = center.distanceTo(p).roundToInt())
+            })
+        }
+
+        // 2. If few nearby hits (e.g. searching another city/district), supplement with city/nationwide POI & Inputtips.
+        if (collected.size < 5) {
+            val widePoi = runCatching { keywordPoiSearch(q, null, city, radiusM = 0) }.getOrNull().orEmpty()
+            addAll(widePoi.mapNotNull { item ->
+                val ll = item.latLonPoint ?: return@mapNotNull null
+                val p = GeoPoint(ll.latitude, ll.longitude)
+                item.toPlace(center ?: p).copy(
+                    distanceM = center?.distanceTo(p)?.roundToInt() ?: item.distance.coerceAtLeast(0),
+                )
+            })
+        }
+        if (collected.size < 5) {
+            val tips = runCatching { inputTipsSearch(q, city) }.getOrNull().orEmpty()
+            addAll(tips.mapNotNull { it.toPlace(center) })
+        }
+
+        val results = collected.values.toList()
+        return if (center != null) results.sortedBy { it.distanceM } else results
+    }
+
+    private suspend fun keywordPoiSearch(
+        keyword: String,
+        center: GeoPoint?,
+        city: String,
+        radiusM: Int,
+    ): List<PoiItem> = withTimeout(SEARCH_TIMEOUT_MS) {
+        suspendCancellableCoroutine { cont ->
+            val query = PoiSearch.Query(keyword, "", city).apply {
+                pageSize = 25
+                pageNum = 1
+                isDistanceSort = center != null
+                extensions = PoiSearch.EXTENSIONS_BASE
+            }
+            val search = PoiSearch(ctx, query)
+            if (center != null && radiusM > 0) {
+                search.bound = PoiSearch.SearchBound(LatLonPoint(center.lat, center.lng), radiusM, true)
+            }
+            search.setOnPoiSearchListener(object : PoiSearch.OnPoiSearchListener {
+                override fun onPoiSearched(result: PoiResult?, code: Int) {
+                    if (!cont.isActive) return
+                    if (code == 1000) cont.resume(result?.pois?.toList().orEmpty())
+                    else cont.resumeWithException(PlaceSearchException(code))
+                }
+                override fun onPoiItemSearched(item: PoiItem?, code: Int) {}
+            })
+            search.searchPOIAsyn()
+        }
+    }
+
+    private suspend fun inputTipsSearch(keyword: String, city: String): List<Tip> = withTimeout(SEARCH_TIMEOUT_MS) {
+        suspendCancellableCoroutine { cont ->
+            val query = InputtipsQuery(keyword, city).apply {
+                cityLimit = false
+            }
+            val inputTips = Inputtips(ctx, query)
+            inputTips.setInputtipsListener { tipList, code ->
+                if (!cont.isActive) return@setInputtipsListener
+                if (code == 1000) cont.resume(tipList.orEmpty())
+                else cont.resumeWithException(PlaceSearchException(code))
+            }
+            inputTips.requestInputtipsAsyn()
+        }
     }
 
     private suspend fun search(center: GeoPoint, radiusM: Int): List<PoiItem> = withTimeout(SEARCH_TIMEOUT_MS) {
@@ -129,6 +217,22 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
             point = p,
             distanceM = if (distance > 0) distance else from.distanceTo(p).roundToInt(),
             address = snippet.orEmpty(),
+        )
+    }
+
+    private fun Tip.toPlace(from: GeoPoint?): Place? {
+        val ll = point ?: return null
+        val p = GeoPoint(ll.latitude, ll.longitude)
+        val id = poiID?.takeIf { it.isNotBlank() }?.let { "amap:$it" } ?: "pin:%.5f,%.5f".format(p.lat, p.lng)
+        return Place(
+            id = id,
+            name = name.orEmpty(),
+            typeName = district.orEmpty(),
+            typeCode = typeCode.orEmpty(),
+            category = AmapCategoryMapper.map(typeCode),
+            point = p,
+            distanceM = from?.distanceTo(p)?.roundToInt() ?: 0,
+            address = address.orEmpty(),
         )
     }
 }

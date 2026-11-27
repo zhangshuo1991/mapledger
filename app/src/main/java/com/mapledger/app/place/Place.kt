@@ -29,6 +29,8 @@ data class Place(
 /** Backend-agnostic place search. Implementations: [AmapPlaceSearch]. */
 interface PlaceSearch {
     suspend fun nearby(center: GeoPoint, radiusM: Int = 800): List<Place>
+    /** Keyword search across POIs / input tips, optionally biased/sorted around [center]. */
+    suspend fun searchKeyword(keyword: String, center: GeoPoint? = null, city: String = ""): List<Place>
     /** Describe an arbitrary point (pin dropped by the user). */
     suspend fun describe(point: GeoPoint): Place
     /** Resolve a place tapped on the map's own POI layer. */

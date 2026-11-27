@@ -9,6 +9,7 @@ import com.amap.api.location.AMapLocationClientOption
 import com.amap.api.maps.CoordinateConverter
 import com.amap.api.maps.model.LatLng
 import com.mapledger.app.map.LocationProvider
+import com.mapledger.app.map.LocationResult
 import com.mapledger.app.place.GeoPoint
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -18,10 +19,12 @@ import kotlin.coroutines.resume
 class AmapLocationProvider(context: Context) : LocationProvider {
     private val ctx = context.applicationContext
 
-    override suspend fun current(): GeoPoint? =
-        withTimeoutOrNull(10_000) { amap() } ?: platformFallback()
+    override suspend fun current(): GeoPoint? = currentWithCity()?.point
 
-    private suspend fun amap(): GeoPoint? = suspendCancellableCoroutine { cont ->
+    override suspend fun currentWithCity(): LocationResult? =
+        withTimeoutOrNull(10_000) { amap() } ?: platformFallback()?.let { LocationResult(it) }
+
+    private suspend fun amap(): LocationResult? = suspendCancellableCoroutine { cont ->
         val client = try { AMapLocationClient(ctx) } catch (e: Exception) {
             cont.resume(null); return@suspendCancellableCoroutine
         }
@@ -29,15 +32,16 @@ class AmapLocationProvider(context: Context) : LocationProvider {
             locationMode = AMapLocationClientOption.AMapLocationMode.Hight_Accuracy
             isOnceLocation = true
             isOnceLocationLatest = true
-            isNeedAddress = false
+            isNeedAddress = true
             isLocationCacheEnable = false
             httpTimeOut = 8000
         })
         client.setLocationListener { loc ->
             client.stopLocation(); client.onDestroy()
             if (!cont.isActive) return@setLocationListener
-            if (loc != null && loc.errorCode == 0) cont.resume(GeoPoint(loc.latitude, loc.longitude))
-            else {
+            if (loc != null && loc.errorCode == 0) {
+                cont.resume(LocationResult(GeoPoint(loc.latitude, loc.longitude), loc.city.orEmpty()))
+            } else {
                 Log.w("MapLedger", "Amap location failed: ${loc?.errorCode} ${loc?.errorInfo}")
                 cont.resume(null)
             }
