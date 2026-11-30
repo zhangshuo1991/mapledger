@@ -253,6 +253,7 @@ private fun AppRootContent(
     val motionNow by rememberUpdatedState(motion)
     val lens = remember { com.mapledger.app.ui.motion.MapLensState() }
     var ceremony by remember { mutableStateOf<SavedEvent?>(null) }
+    var ledgerAnchor by remember { mutableStateOf<Offset?>(null) }
     var heldTotal by remember { mutableStateOf<Long?>(null) }
     var settledTotal by remember { mutableLongStateOf(monthTotal) }
     LaunchedEffect(monthTotal, heldTotal) { if (heldTotal == null) settledTotal = monthTotal }
@@ -640,6 +641,7 @@ private fun AppRootContent(
                 },
                 onOpenSettings = { showSettings = true },
                 onPinAnchor = { x, y -> pinAnchor = x to y },
+                onLedgerAnchor = { if (ledgerAnchor != it) ledgerAnchor = it },
             )
 
             if (motion.fx) {
@@ -648,7 +650,7 @@ private fun AppRootContent(
                     event = ceremony,
                     currencySymbol = CurrencyCatalog.symbolFor(settings.primaryCurrency),
                     project = { pt -> controller?.screenPoint(pt) },
-                    ledgerTarget = Offset(rootSize.width / 2f, rootSize.height - with(density) { 218.dp.toPx() }),
+                    ledgerTarget = ledgerAnchor ?: Offset(rootSize.width / 2f, rootSize.height - with(density) { 218.dp.toPx() }),
                     lens = lens,
                     onPinHidden = { id, hidden -> controller?.setPinHidden(id, hidden) },
                     onLanded = { heldTotal = null },

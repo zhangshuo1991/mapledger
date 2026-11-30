@@ -46,8 +46,8 @@ uniform float2 center;
 uniform float2 halfSize;
 uniform float corner;
 uniform float3 balls[4];
-uniform half4 liquid;
-uniform half4 rim;
+layout(color) uniform half4 liquid;
+layout(color) uniform half4 rim;
 uniform float time;
 
 float sdRoundRect(float2 p, float2 b, float r) {
@@ -80,8 +80,9 @@ half4 main(float2 fc) {
     float gloss = pow(clamp(dot(g, float2(-0.6, -0.8)) * 0.5 + 0.5, 0.0, 1.0), 6.0) * edge;
     half4 col = liquid;
     col.rgb = mix(col.rgb, rim.rgb, half(edge * 0.35));
-    col.rgb += half3(gloss * 0.35);
-    return col * half(a);
+    col.rgb = clamp(col.rgb + half3(gloss * 0.35), 0.0, 1.0);
+    // layout(color) uniforms arrive unpremultiplied; the shader output must be premultiplied.
+    return half4(col.rgb * col.a, col.a) * half(a);
 }
 """
 
@@ -132,10 +133,13 @@ fun LiquidMorphOverlay(
         val geo = morphGeometry(s.origin, progress, size, 15.dp.toPx(), 28.dp.toPx())
         val liquid = lerp(s.color, targetColor, smooth(progress, 0.25f, 0.9f)).copy(alpha = fade)
         val rimC = lerp(Color.White, s.color, 0.4f).copy(alpha = fade)
-        if (shaderOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val sh = (shaderHolder[0] as? RuntimeShader) ?: RuntimeShader(METABALL_AGSL).also { shaderHolder[0] = it }
-            drawMetaballs33(sh, geo, liquid, rimC, clock)
-        } else {
+        // A shader/uniform problem must never take the app down: fall back to the Canvas morph for good.
+        val drewShader = shaderOk && !metaballShaderBroken && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            runCatching {
+                val sh = (shaderHolder[0] as? RuntimeShader) ?: RuntimeShader(METABALL_AGSL).also { shaderHolder[0] = it }
+                drawMetaballs33(sh, geo, liquid, rimC, clock)
+            }.onFailure { metaballShaderBroken = true; android.util.Log.w("LiquidMorph", "metaball shader disabled", it) }.isSuccess
+        if (!drewShader) {
             drawMorphFallback(geo, liquid)
         }
     }
@@ -173,6 +177,8 @@ private fun morphGeometry(origin: Offset, p: Float, size: Size, pinR: Float, car
     }
     return MorphGeo(center, Size(hw, hh), corner, balls)
 }
+
+@Volatile private var metaballShaderBroken = false
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private fun DrawScope.drawMetaballs33(sh: RuntimeShader, g: MorphGeo, liquid: Color, rimC: Color, t: Float) {

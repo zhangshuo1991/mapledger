@@ -339,7 +339,7 @@ private class SnowSim(w: Float, h: Float, d: Float) : WeatherSim(w, h, d) {
     private val frostTarget = FloatArray(cols * rows)
     private val mask: WipeMask
     private var crystals: ImageBitmap? = null
-    private val n = 150
+    private val n = 260
     private val fx = FloatArray(n); private val fy = FloatArray(n); private val fr = FloatArray(n)
     private val fv = FloatArray(n); private val fph = FloatArray(n); private val layer = IntArray(n)
     private var t = 0f
@@ -352,15 +352,15 @@ private class SnowSim(w: Float, h: Float, d: Float) : WeatherSim(w, h, d) {
             val ey = min(j + 0.5f, rows - j - 0.5f) / rows * (h / w)
             val e = min(ex, ey * 1.0f)
             val nz = noise[j * cols + i]
-            val edge = (1f - (e / (0.16f + 0.12f * nz))).coerceIn(0f, 1f)
+            val edge = (1f - (e / (0.22f + 0.14f * nz))).coerceIn(0f, 1f)
             frostTarget[j * cols + i] = edge * edge * (3 - 2 * edge)
         }
         mask = WipeMask(cols, rows, w, h, frostTarget)
         val r = Random(11)
         for (i in 0 until n) {
-            layer[i] = when { i < 60 -> 0; i < 120 -> 1; else -> 2 }
+            layer[i] = when { i < 110 -> 0; i < 200 -> 1; else -> 2 }
             fx[i] = r.nextFloat() * w; fy[i] = r.nextFloat() * h
-            fr[i] = when (layer[i]) { 0 -> 1.1f; 1 -> 2.1f; else -> 3.8f } * d * (0.7f + 0.6f * r.nextFloat())
+            fr[i] = when (layer[i]) { 0 -> 1.2f; 1 -> 2.4f; else -> 4.6f } * d * (0.7f + 0.6f * r.nextFloat())
             fv[i] = when (layer[i]) { 0 -> 28f; 1 -> 55f; else -> 95f } * d * (0.8f + 0.4f * r.nextFloat())
             fph[i] = r.nextFloat() * 6.28f
         }
@@ -372,7 +372,7 @@ private class SnowSim(w: Float, h: Float, d: Float) : WeatherSim(w, h, d) {
 
     override fun step(dt: Float, intensity: Float, nowMs: Long) {
         t += dt
-        visible = (n * (0.45f + 0.55f * intensity)).toInt().coerceIn(30, n)
+        visible = (n * (0.45f + 0.55f * intensity)).toInt().coerceIn(60, n)
         val wind = 14f * d * sin(t * 0.3f)
         for (i in 0 until visible) {
             fy[i] += fv[i] * dt
