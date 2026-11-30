@@ -3,6 +3,7 @@ package com.mapledger.app.map
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.StateFlow
 import com.mapledger.app.data.TransitMode
 import com.mapledger.app.data.WalkerAvatar
 import com.mapledger.app.place.GeoPoint
@@ -25,6 +26,16 @@ data class TransitArc(
     val to: GeoPoint,
     val mode: TransitMode,
     val colorArgb: Int,
+)
+
+/** Animated replay marker (walker or vehicle). Streamed per frame through a StateFlow, not via recomposition. */
+data class MoverState(
+    val point: GeoPoint,
+    val transitMode: TransitMode? = null,
+    val facingRight: Boolean = true,
+    val angleRad: Float = 0f,
+    val altitude: Float = 0.5f,
+    val walkTick: Int = 0,
 )
 
 /** Imperative handle to the map, created by a [MapProvider]. */
@@ -64,13 +75,11 @@ interface MapProvider {
         pins: List<MapPin>,
         transitArcs: List<TransitArc> = emptyList(),
         routePoints: List<GeoPoint> = emptyList(),
-        movingPoint: GeoPoint? = null,
+        /** Optional animated trail; when non-empty it replaces [routePoints]. Collected inside the map. */
+        routeFlow: StateFlow<List<GeoPoint>>? = null,
+        /** Optional animated mover marker, collected inside the map. */
+        moverFlow: StateFlow<MoverState?>? = null,
         walkerAvatar: WalkerAvatar = WalkerAvatar.SHIBA,
-        movingTransitMode: TransitMode? = null,
-        movingWalkPhase: Int = 0,
-        movingFacingRight: Boolean = true,
-        movingAngleRad: Float = 0f,
-        movingAltitudeProgress: Float = 0.5f,
         routeColor: Int = 0xFF1F6FEB.toInt(),
         myLocation: GeoPoint?,
         events: MapEvents,

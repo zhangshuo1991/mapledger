@@ -1,5 +1,7 @@
 package com.mapledger.app.place
 
+import java.util.Locale
+
 import android.content.Context
 import android.util.LruCache
 import com.amap.api.services.core.LatLonPoint
@@ -14,6 +16,8 @@ import com.amap.api.services.help.Tip
 import com.amap.api.services.poisearch.PoiResult
 import com.amap.api.services.poisearch.PoiSearch
 import com.mapledger.app.data.Category
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.resume
@@ -24,7 +28,12 @@ class PlaceSearchException(val code: Int) : Exception("Amap search error $code")
 
 /** Nearby POIs from Amap Web services via the Android search SDK. Results are cached per ~100m grid cell. */
 class AmapPlaceSearch(context: Context) : PlaceSearch {
-    companion object { var SEARCH_TIMEOUT_MS = 25_000L }
+    companion object {
+        var SEARCH_TIMEOUT_MS = 25_000L
+        /** Per-step timeout for keyword (type-ahead) search; nearby search keeps the longer [SEARCH_TIMEOUT_MS]. */
+        const val KEYWORD_STEP_TIMEOUT_MS = 8_000L
+        const val KEYWORD_TOTAL_BUDGET_MS = 12_000L
+    }
     private val ctx = context.applicationContext
     private val cache = LruCache<String, List<PoiItem>>(32)
 
@@ -32,7 +41,7 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
     private val types = "050000|060000|070000|080000|090000|100000|110000|140000|150000"
 
     override suspend fun nearby(center: GeoPoint, radiusM: Int): List<Place> {
-        val key = "%.3f,%.3f,%d".format(center.lat, center.lng, radiusM)
+        val key = String.format(Locale.US, "%.3f,%.3f,%d", center.lat, center.lng, radiusM)
         val items = cache.get(key) ?: search(center, radiusM).also { cache.put(key, it) }
         return items.map { it.toPlace(center) }.sortedBy { it.distanceM }
     }
@@ -40,6 +49,7 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
     override suspend fun searchKeyword(keyword: String, center: GeoPoint?, city: String): List<Place> {
         val q = keyword.trim()
         if (q.isEmpty()) return emptyList()
+        val startedAt = System.currentTimeMillis()
 
         val collected = LinkedHashMap<String, Place>()
         fun addAll(list: List<Place>) {
@@ -50,7 +60,7 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
 
         // 1. Bounded distance-sorted POI search around current map/user center (50km).
         if (center != null) {
-            val nearbyMatches = runCatching { keywordPoiSearch(q, center, "", radiusM = 50_000) }.getOrNull().orEmpty()
+            val nearbyMatches = attempt { keywordPoiSearch(q, center, "", radiusM = 50_000) }.orEmpty()
             addAll(nearbyMatches.mapNotNull { item ->
                 val ll = item.latLonPoint ?: return@mapNotNull null
                 val p = GeoPoint(ll.latitude, ll.longitude)
@@ -59,8 +69,8 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
         }
 
         // 2. If few nearby hits (e.g. searching another city/district), supplement with city/nationwide POI & Inputtips.
-        if (collected.size < 5) {
-            val widePoi = runCatching { keywordPoiSearch(q, null, city, radiusM = 0) }.getOrNull().orEmpty()
+        if (collected.size < 5 && withinBudget(startedAt)) {
+            val widePoi = attempt { keywordPoiSearch(q, null, city, radiusM = 0) }.orEmpty()
             addAll(widePoi.mapNotNull { item ->
                 val ll = item.latLonPoint ?: return@mapNotNull null
                 val p = GeoPoint(ll.latitude, ll.longitude)
@@ -69,8 +79,8 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
                 )
             })
         }
-        if (collected.size < 5) {
-            val tips = runCatching { inputTipsSearch(q, city) }.getOrNull().orEmpty()
+        if (collected.size < 5 && withinBudget(startedAt)) {
+            val tips = attempt { inputTipsSearch(q, city) }.orEmpty()
             addAll(tips.mapNotNull { it.toPlace(center) })
         }
 
@@ -81,15 +91,16 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
     override suspend fun searchNationwide(keyword: String): List<Place> {
         val q = keyword.trim()
         if (q.isEmpty()) return emptyList()
+        val startedAt = System.currentTimeMillis()
         val collected = LinkedHashMap<String, Place>()
-        val widePoi = runCatching { keywordPoiSearch(q, null, "", radiusM = 0) }.getOrNull().orEmpty()
+        val widePoi = attempt { keywordPoiSearch(q, null, "", radiusM = 0) }.orEmpty()
         for (item in widePoi) {
             val ll = item.latLonPoint ?: continue
             val p = GeoPoint(ll.latitude, ll.longitude)
             collected.putIfAbsent("amap:${item.poiId}", item.toPlace(p))
         }
-        if (collected.size < 8) {
-            val tips = runCatching { inputTipsSearch(q, "") }.getOrNull().orEmpty()
+        if (collected.size < 8 && withinBudget(startedAt)) {
+            val tips = attempt { inputTipsSearch(q, "") }.orEmpty()
             for (t in tips) {
                 t.toPlace(null)?.let { collected.putIfAbsent(it.id, it) }
             }
@@ -97,12 +108,29 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
         return collected.values.toList()
     }
 
+    /**
+     * Runs one search step: a step timeout or SDK error just yields null (so the next fallback can run), but a real
+     * cancellation (the user typed again / left the screen) propagates immediately instead of being swallowed.
+     */
+    private suspend inline fun <T> attempt(block: () -> T): T? = try {
+        block()
+    } catch (e: TimeoutCancellationException) {
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Keyword search is type-ahead: stop adding fallback steps once the whole search has taken this long. */
+    private fun withinBudget(startedAt: Long) = System.currentTimeMillis() - startedAt < KEYWORD_TOTAL_BUDGET_MS
+
     private suspend fun keywordPoiSearch(
         keyword: String,
         center: GeoPoint?,
         city: String,
         radiusM: Int,
-    ): List<PoiItem> = withTimeout(SEARCH_TIMEOUT_MS) {
+    ): List<PoiItem> = withTimeout(KEYWORD_STEP_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             val query = PoiSearch.Query(keyword, "", city).apply {
                 pageSize = 25
@@ -126,7 +154,7 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
         }
     }
 
-    private suspend fun inputTipsSearch(keyword: String, city: String): List<Tip> = withTimeout(SEARCH_TIMEOUT_MS) {
+    private suspend fun inputTipsSearch(keyword: String, city: String): List<Tip> = withTimeout(KEYWORD_STEP_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             val query = InputtipsQuery(keyword, city).apply {
                 cityLimit = false
@@ -201,8 +229,8 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
             }
         }.getOrNull() ?: Triple("", Category.OTHER, "")
         return Place(
-            id = "pin:%.5f,%.5f".format(point.lat, point.lng),
-            name = label.ifBlank { "%.5f, %.5f".format(point.lat, point.lng) },
+            id = String.format(Locale.US, "pin:%.5f,%.5f", point.lat, point.lng),
+            name = label.ifBlank { String.format(Locale.US, "%.5f, %.5f", point.lat, point.lng) },
             typeName = "",
             typeCode = "",
             category = matchedCategory,
@@ -252,7 +280,7 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
     private fun Tip.toPlace(from: GeoPoint?): Place? {
         val ll = point ?: return null
         val p = GeoPoint(ll.latitude, ll.longitude)
-        val id = poiID?.takeIf { it.isNotBlank() }?.let { "amap:$it" } ?: "pin:%.5f,%.5f".format(p.lat, p.lng)
+        val id = poiID?.takeIf { it.isNotBlank() }?.let { "amap:$it" } ?: String.format(Locale.US, "pin:%.5f,%.5f", p.lat, p.lng)
         return Place(
             id = id,
             name = name.orEmpty(),

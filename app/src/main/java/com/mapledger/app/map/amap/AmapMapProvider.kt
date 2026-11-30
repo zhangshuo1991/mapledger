@@ -9,6 +9,8 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Bundle
 import android.util.LruCache
+import com.mapledger.app.map.MoverState
+import kotlinx.coroutines.flow.StateFlow
 import android.view.MotionEvent
 import android.view.animation.OvershootInterpolator
 import androidx.compose.runtime.*
@@ -41,6 +43,8 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private const val TAIL_LIMIT = 48
+
 private data class PinIcon(val descriptor: BitmapDescriptor, val anchorY: Float)
 
 class AmapMapProvider : MapProvider {
@@ -54,13 +58,9 @@ class AmapMapProvider : MapProvider {
         pins: List<MapPin>,
         transitArcs: List<TransitArc>,
         routePoints: List<GeoPoint>,
-        movingPoint: GeoPoint?,
+        routeFlow: StateFlow<List<GeoPoint>>?,
+        moverFlow: StateFlow<MoverState?>?,
         walkerAvatar: WalkerAvatar,
-        movingTransitMode: TransitMode?,
-        movingWalkPhase: Int,
-        movingFacingRight: Boolean,
-        movingAngleRad: Float,
-        movingAltitudeProgress: Float,
         routeColor: Int,
         myLocation: GeoPoint?,
         events: MapEvents,
@@ -71,8 +71,7 @@ class AmapMapProvider : MapProvider {
         if (!create) { androidx.compose.foundation.layout.Box(modifier); return }
         MapContent(
             modifier, initial, darkTheme, satellite, pureMode, pins, transitArcs, routePoints,
-            movingPoint, walkerAvatar, movingTransitMode, movingWalkPhase, movingFacingRight,
-            movingAngleRad, movingAltitudeProgress, routeColor, myLocation, events, onReady,
+            routeFlow, moverFlow, walkerAvatar, routeColor, myLocation, events, onReady,
         )
     }
 
@@ -86,13 +85,9 @@ class AmapMapProvider : MapProvider {
         pins: List<MapPin>,
         transitArcs: List<TransitArc>,
         routePoints: List<GeoPoint>,
-        movingPoint: GeoPoint?,
+        routeFlow: StateFlow<List<GeoPoint>>?,
+        moverFlow: StateFlow<MoverState?>?,
         walkerAvatar: WalkerAvatar,
-        movingTransitMode: TransitMode?,
-        movingWalkPhase: Int,
-        movingFacingRight: Boolean,
-        movingAngleRad: Float,
-        movingAltitudeProgress: Float,
         routeColor: Int,
         myLocation: GeoPoint?,
         events: MapEvents,
@@ -134,15 +129,20 @@ class AmapMapProvider : MapProvider {
         LaunchedEffect(pureMode) { holder.setPureMode(pureMode) }
         LaunchedEffect(pins, darkTheme) { holder.syncPins(pins, darkTheme) }
         LaunchedEffect(transitArcs) { holder.syncTransitArcs(transitArcs) }
-        LaunchedEffect(routePoints, routeColor) { holder.syncRoute(routePoints, routeColor) }
-        LaunchedEffect(
-            movingPoint, walkerAvatar, movingTransitMode, movingWalkPhase,
-            movingFacingRight, movingAngleRad, movingAltitudeProgress, routeColor,
-        ) {
-            holder.setMovingPoint(
-                movingPoint, routeColor, walkerAvatar, movingTransitMode,
-                movingWalkPhase, movingFacingRight, movingAngleRad, movingAltitudeProgress,
-            )
+        // Trail + mover are collected here (per frame during replay) so the surrounding screen never recomposes
+        // for animation frames; the polyline itself is extended incrementally (see AmapHolder.syncRoute).
+        LaunchedEffect(routeFlow, routePoints, routeColor) {
+            if (routeFlow == null) holder.syncRoute(routePoints, routeColor)
+            else routeFlow.collect { trail -> holder.syncRoute(trail.ifEmpty { routePoints }, routeColor) }
+        }
+        LaunchedEffect(moverFlow, walkerAvatar, routeColor) {
+            if (moverFlow == null) { holder.setMovingPoint(null, routeColor, walkerAvatar, null, 0, true, 0f, 0.5f); return@LaunchedEffect }
+            moverFlow.collect { m ->
+                holder.setMovingPoint(
+                    m?.point, routeColor, walkerAvatar, m?.transitMode,
+                    (m?.walkTick ?: 0) % 4, m?.facingRight ?: true, m?.angleRad ?: 0f, m?.altitude ?: 0.5f,
+                )
+            }
         }
         LaunchedEffect(myLocation) { holder.setMyLocation(myLocation) }
 
@@ -159,9 +159,6 @@ private class AmapHolder(context: Context, initial: GeoPoint) : MapController {
     private val arcPolylines = mutableListOf<Polyline>()
     private var lastDarkTheme = false
     private val iconCache = LruCache<String, PinIcon>(160)
-    private var routeGlow: Polyline? = null
-    private var routeCore: Polyline? = null
-    private var routeInner: Polyline? = null
     private var lastRouteColor = 0
     private var moverMarker: Marker? = null
     private var lastMoverKey = ""
@@ -321,58 +318,61 @@ private class AmapHolder(context: Context, initial: GeoPoint) : MapController {
         }
     }
 
+    /** One drawn piece of the route: glow + dark core + accent inner line. */
+    private inner class RouteSeg(pts: List<LatLng>, accentArgb: Int) {
+        val glow: Polyline = map.addPolyline(routeOptions(pts, 18f, (0x4C shl 24) or (accentArgb and 0x00FFFFFF), 2f))
+        val core: Polyline = map.addPolyline(routeOptions(pts, 7.2f, 0xD61F1C18.toInt(), 2.8f))
+        val inner: Polyline = map.addPolyline(routeOptions(pts, 4.2f, accentArgb, 3.5f))
+        fun setPoints(pts: List<LatLng>) { glow.points = pts; core.points = pts; inner.points = pts }
+        fun remove() { glow.remove(); core.remove(); inner.remove() }
+    }
+
+    private fun routeOptions(pts: List<LatLng>, widthDp: Float, color: Int, z: Float) = PolylineOptions()
+        .addAll(pts)
+        .width(widthDp * density)
+        .color(color)
+        .useGradient(false)
+        .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+        .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+        .zIndex(z)
+
+    private val frozenSegs = ArrayList<RouteSeg>()
+    private var tailSeg: RouteSeg? = null
+    private var routeFrozenUpTo = 0          // points [0, routeFrozenUpTo) live in frozenSegs
+    private var routeDrawnCount = 0
+    private var routeFirst: GeoPoint? = null
+    private var routeLast: GeoPoint? = null
+
+    private fun clearRoute() {
+        frozenSegs.forEach { it.remove() }; frozenSegs.clear()
+        tailSeg?.remove(); tailSeg = null
+        routeFrozenUpTo = 0; routeDrawnCount = 0; routeFirst = null; routeLast = null
+    }
+
+    /**
+     * Incremental route drawing: when [points] only appends to what is on screen (the replay case), just the short
+     * tail polyline is updated; every [TAIL_LIMIT] points the tail is frozen and a new one started. Any other change
+     * redraws from scratch. Per-frame cost is O(TAIL_LIMIT) instead of O(route length).
+     */
     fun syncRoute(points: List<GeoPoint>, accentArgb: Int) {
-        if (points.size < 2) {
-            routeGlow?.remove(); routeGlow = null
-            routeCore?.remove(); routeCore = null
-            routeInner?.remove(); routeInner = null
-            return
+        if (points.size < 2) { clearRoute(); return }
+        val extends = lastRouteColor == accentArgb && routeDrawnCount >= 2 && points.size >= routeDrawnCount &&
+            points[0] == routeFirst && points[routeDrawnCount - 1] == routeLast
+        if (!extends) { clearRoute(); lastRouteColor = accentArgb }
+        if (extends && points.size == routeDrawnCount) return
+        val tailStart = (routeFrozenUpTo - 1).coerceAtLeast(0)
+        val tailPts = ArrayList<LatLng>(points.size - tailStart)
+        for (i in tailStart until points.size) tailPts.add(LatLng(points[i].lat, points[i].lng))
+        val tail = tailSeg
+        if (tail == null) tailSeg = RouteSeg(tailPts, accentArgb) else tail.setPoints(tailPts)
+        if (tailPts.size >= TAIL_LIMIT) {
+            tailSeg?.let { frozenSegs.add(it) }
+            tailSeg = null
+            routeFrozenUpTo = points.size
         }
-        val latLngs = points.map { LatLng(it.lat, it.lng) }
-        val existingGlow = routeGlow
-        val existingCore = routeCore
-        val existingInner = routeInner
-        if (existingGlow != null && existingCore != null && existingInner != null && lastRouteColor == accentArgb) {
-            existingGlow.points = latLngs
-            existingCore.points = latLngs
-            existingInner.points = latLngs
-            return
-        }
-        existingGlow?.remove()
-        existingCore?.remove()
-        existingInner?.remove()
-        lastRouteColor = accentArgb
-        val glowArgb = (0x4C shl 24) or (accentArgb and 0x00FFFFFF)
-        routeGlow = map.addPolyline(
-            PolylineOptions()
-                .addAll(latLngs)
-                .width(18f * density)
-                .color(glowArgb)
-                .useGradient(false)
-                .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                .zIndex(2f),
-        )
-        routeCore = map.addPolyline(
-            PolylineOptions()
-                .addAll(latLngs)
-                .width(7.2f * density)
-                .color(0xD61F1C18.toInt())
-                .useGradient(false)
-                .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                .zIndex(2.8f),
-        )
-        routeInner = map.addPolyline(
-            PolylineOptions()
-                .addAll(latLngs)
-                .width(4.2f * density)
-                .color(accentArgb)
-                .useGradient(false)
-                .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                .zIndex(3.5f),
-        )
+        routeDrawnCount = points.size
+        routeFirst = points[0]
+        routeLast = points[points.size - 1]
     }
 
     fun setPureMode(pure: Boolean) {

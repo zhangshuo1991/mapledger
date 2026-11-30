@@ -1,5 +1,7 @@
 package com.mapledger.app.place
 
+import java.util.Locale
+
 import com.mapledger.app.data.Category
 import kotlin.math.*
 
@@ -44,5 +46,5 @@ interface PlaceSearch {
 fun formatDistance(m: Int): String = when {
     m < 10 -> "就在这"
     m < 1000 -> "${m}m"
-    else -> String.format("%.1fkm", m / 1000.0)
+    else -> String.format(Locale.US, "%.1fkm", m / 1000.0)
 }
