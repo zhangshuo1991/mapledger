@@ -1,5 +1,7 @@
 package com.mapledger.app
 
+import java.util.Locale
+
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -7,8 +9,10 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.mapledger.app.data.*
 import com.mapledger.app.map.LocationProvider
+import com.mapledger.app.map.MoverState
 import com.mapledger.app.map.amap.AmapLocationProvider
 import com.mapledger.app.place.AmapPlaceSearch
 import com.mapledger.app.place.GeoPoint
@@ -23,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 
@@ -58,17 +63,18 @@ data class StoryUiState(
     val scope: FootprintScope = FootprintScope.MONTH,
     val report: FootprintReport? = null,
     val routePoints: List<GeoPoint> = emptyList(),
-    val animatedRoutePoints: List<GeoPoint> = emptyList(),
-    val movingPoint: GeoPoint? = null,
-    val movingTransitMode: TransitMode? = null,
-    val movingFacingRight: Boolean = true,
-    val movingAngleRad: Float = 0f,
-    val movingAltitudeProgress: Float = 0.5f,
-    val walkTick: Int = 0,
     val highlightedPlaceIds: Set<String> = emptySet(),
     val replay: ReplayState? = null,
     val revealTrigger: Int = 0,
 )
+
+/** Read-only window over an append-only list, so each animation frame doesn't copy the whole trail. */
+private class TrailView(private val backing: ArrayList<GeoPoint>, override val size: Int) : AbstractList<GeoPoint>() {
+    override fun get(index: Int): GeoPoint {
+        if (index < 0 || index >= size) throw IndexOutOfBoundsException("$index/$size")
+        return backing[index]
+    }
+}
 
 sealed interface MapCommand {
     data class FlyTo(val point: GeoPoint, val zoom: Float? = 16.5f) : MapCommand
@@ -85,9 +91,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** Fallback when location is denied/unavailable: 上海人民广场 (GCJ-02). */
         val DEFAULT_CITY = GeoPoint(31.2304, 121.4737)
+        private const val K_PRIMARY_REPAIR = "primary_currency_repair_v1"
     }
 
-    private val dao = LedgerDb.get(app).dao()
+    private val db = LedgerDb.get(app)
+    private val dao = db.dao()
     private val search: PlaceSearch = AmapPlaceSearch(app)
     private val location: LocationProvider = AmapLocationProvider(app)
     private val settingsRepo = SettingsRepository.get(app)
@@ -96,6 +104,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val settings: StateFlow<AppSettings> = settingsRepo.settings
 
     private val _dateFilter = MutableStateFlow<DateFilter>(currentBillingMonth(settings.value.billingStartDay))
+    /** The billing month that was "current" when we last checked; only that filter auto-rolls into the new month. */
+    private var lastAutoMonth: DateFilter.BillingMonth = _dateFilter.value as DateFilter.BillingMonth
     val dateFilter: StateFlow<DateFilter> = _dateFilter.asStateFlow()
 
     private val periodBounds = combine(
@@ -144,6 +154,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _story = MutableStateFlow(StoryUiState())
     val story: StateFlow<StoryUiState> = _story.asStateFlow()
 
+    /** Replay trail drawn so far; updated per animation frame separately from [story]. */
+    private val _trail = MutableStateFlow<List<GeoPoint>>(emptyList())
+    val storyTrail: StateFlow<List<GeoPoint>> = _trail.asStateFlow()
+
+    /** Moving walker/vehicle marker; updated per animation frame separately from [story]. */
+    private val _mover = MutableStateFlow<MoverState?>(null)
+    val storyMover: StateFlow<MoverState?> = _mover.asStateFlow()
+    private var walkTick = 0
+
     private var currentCity: String = ""
     private var searchJob: Job? = null
     private var keywordJob: Job? = null
@@ -160,6 +179,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             fxStore.refreshIfStale()
+        }
+        viewModelScope.launch {
+            val prefs = app.getSharedPreferences("mapledger_maintenance", 0)
+            if (!prefs.getBoolean(K_PRIMARY_REPAIR, false)) {
+                db.withTransaction {
+                    val fixed = CurrencyRebase.repairPrimaryRows(dao.allExpensesOnce(), settings.value.primaryCurrency)
+                    if (fixed.isNotEmpty()) dao.updateAll(fixed)
+                    Log.i("MapLedger", "primary currency repair fixed ${fixed.size}")
+                }
+                prefs.edit().putBoolean(K_PRIMARY_REPAIR, true).apply()
+            }
         }
     }
 
@@ -184,10 +214,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val oldStart = settings.value.billingStartDay
+        val oldPrimary = settings.value.primaryCurrency
         settingsRepo.update(transform)
         val newStart = settingsRepo.settings.value.billingStartDay
         if (oldStart != newStart && _dateFilter.value is DateFilter.BillingMonth) {
             _dateFilter.value = currentBillingMonth(newStart)
+        }
+        val newPrimary = settingsRepo.settings.value.primaryCurrency
+        if (!oldPrimary.equals(newPrimary, ignoreCase = true)) rebaseCurrency(oldPrimary, newPrimary)
+    }
+
+    /** Re-derives every record's primary-currency amount from its original amount when the primary currency changes. */
+    private fun rebaseCurrency(oldPrimary: String, newPrimary: String) {
+        viewModelScope.launch {
+            db.withTransaction {
+                val changed = CurrencyRebase.rebase(dao.allExpensesOnce(), oldPrimary, newPrimary, fxStore.ratesSnapshot())
+                if (changed.isNotEmpty()) dao.updateAll(changed)
+                Log.i("MapLedger", "currency rebase $oldPrimary->$newPrimary updated ${changed.size}")
+            }
+            WidgetUpdater.refresh(getApplication())
         }
     }
 
@@ -322,7 +367,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val resolvedId = when {
                 !effectiveHasCoord && !place.isOnline -> "unmapped:$resolvedName"
                 place.isCustom || nameChanged -> if (place.id.startsWith("custom:")) place.id
-                else "custom:$resolvedName@%.5f,%.5f".format(place.point.lat, place.point.lng)
+                else "custom:$resolvedName@" + String.format(Locale.US, "%.5f,%.5f", place.point.lat, place.point.lng)
                 else -> place.id
             }
 
@@ -448,6 +493,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun loadInstallmentGroup(groupId: String): List<Expense> =
         if (groupId.isBlank()) emptyList() else dao.expensesByInstallmentGroup(groupId)
 
+    /** Applies an installment edit atomically, so a killed process can't leave a half-edited group. */
+    private suspend fun applyEdit(edit: GroupEdit) {
+        if (edit.updates.isEmpty() && edit.deleteIds.isEmpty() && edit.inserts.isEmpty()) return
+        db.withTransaction {
+            if (edit.updates.isNotEmpty()) dao.updateAll(edit.updates)
+            if (edit.deleteIds.isNotEmpty()) dao.deleteByIds(edit.deleteIds)
+            if (edit.inserts.isNotEmpty()) dao.insertAll(edit.inserts)
+        }
+    }
+
     fun updateInstallmentAmount(
         target: Expense,
         newPerPeriodOriginalCents: Long,
@@ -458,21 +513,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val primaryCur = CurrencyCatalog.normalize(settings.value.primaryCurrency)
             val group = dao.expensesByInstallmentGroup(target.installmentGroupId)
-            val targets = if (applyToRemaining) {
-                group.filter { it.installmentIndex >= target.installmentIndex }
-            } else {
-                group.filter { it.id == target.id }
-            }
-            for (item in targets) {
-                val primaryAmt = if (item.currencyCode.equals(primaryCur, true)) newPerPeriodOriginalCents
-                else (newPerPeriodOriginalCents * item.fxRateSnapshot).toLong().coerceAtLeast(1L)
-                dao.updateExpense(
-                    item.copy(
-                        originalAmountCents = newPerPeriodOriginalCents,
-                        amountCents = primaryAmt,
-                    )
+            applyEdit(
+                InstallmentEdits.changeAmount(
+                    group, target, newPerPeriodOriginalCents, applyToRemaining, primaryCur, System.currentTimeMillis(),
                 )
-            }
+            )
             WidgetUpdater.refresh(getApplication())
             onDone()
         }
@@ -484,42 +529,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         perPeriodOriginalCents: Long,
         onDone: () -> Unit = {},
     ) {
-        val n = newTotal.coerceIn(2, 36)
         if (groupId.isBlank() || perPeriodOriginalCents <= 0L) return
         viewModelScope.launch {
             val existing = dao.expensesByInstallmentGroup(groupId)
-            val base = existing.firstOrNull() ?: return@launch
             val primaryCur = CurrencyCatalog.normalize(settings.value.primaryCurrency)
-            val primaryPer = if (base.currencyCode.equals(primaryCur, true)) perPeriodOriginalCents
-            else (perPeriodOriginalCents * base.fxRateSnapshot).toLong().coerceAtLeast(1L)
-
-            val updatedHead = existing.take(n).mapIndexed { idx, item ->
-                item.copy(
-                    installmentIndex = idx + 1,
-                    installmentTotal = n,
-                    originalAmountCents = perPeriodOriginalCents,
-                    amountCents = primaryPer,
-                    showOnMap = (idx == 0),
+            applyEdit(
+                InstallmentEdits.resize(
+                    existing, newTotal, perPeriodOriginalCents, primaryCur, System.currentTimeMillis(),
+                    InstallmentEngine::addMonths,
                 )
-            }
-            updatedHead.forEach { dao.updateExpense(it) }
-
-            if (existing.size > n) {
-                dao.deleteByIds(existing.drop(n).map { it.id })
-            } else if (existing.size < n) {
-                val tail = (existing.size until n).map { idx ->
-                    base.copy(
-                        id = 0L,
-                        createdAt = InstallmentEngine.addMonths(base.createdAt, idx),
-                        installmentIndex = idx + 1,
-                        installmentTotal = n,
-                        originalAmountCents = perPeriodOriginalCents,
-                        amountCents = primaryPer,
-                        showOnMap = false,
-                    )
-                }
-                dao.insertAll(tail)
-            }
+            )
             WidgetUpdater.refresh(getApplication())
             onDone()
         }
@@ -532,26 +551,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (groupId.isBlank()) return
         viewModelScope.launch {
-            val group = dao.expensesByInstallmentGroup(groupId)
-            val target = group.firstOrNull { it.installmentIndex == fromIndex } ?: group.firstOrNull() ?: return@launch
-            val remaining = group.filter { it.installmentIndex >= target.installmentIndex }
-            if (remaining.size <= 1) {
-                onDone()
-                return@launch
-            }
-            val totalOrig = remaining.sumOf { it.effectiveOriginalCents }
-            val totalPrimary = remaining.sumOf { it.amountCents }
-            val prefixNote = if (target.note.isBlank()) "提前结清" else "${target.note} · 提前结清"
-            dao.updateExpense(
-                target.copy(
-                    originalAmountCents = totalOrig,
-                    amountCents = totalPrimary,
-                    installmentTotal = target.installmentIndex,
-                    note = prefixNote,
-                )
-            )
-            val idsToDrop = remaining.filter { it.id != target.id }.map { it.id }
-            if (idsToDrop.isNotEmpty()) dao.deleteByIds(idsToDrop)
+            applyEdit(InstallmentEdits.settle(dao.expensesByInstallmentGroup(groupId), fromIndex))
             WidgetUpdater.refresh(getApplication())
             onDone()
         }
@@ -635,6 +635,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exportJson(): String = LedgerExporter.exportToJson(allExpenses.value)
 
+    /** Builds the export and writes it to [uri] off the main thread. */
+    suspend fun writeExport(uri: Uri, json: Boolean): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val rows = dao.allExpensesOnce().sortedByDescending { it.createdAt }
+            val text = if (json) LedgerExporter.exportToJson(rows) else LedgerExporter.exportToCsv(rows)
+            getApplication<Application>().contentResolver.openOutputStream(uri)?.use { os ->
+                os.write(text.toByteArray(Charsets.UTF_8))
+            } ?: error("no output stream")
+            true
+        }.onFailure { Log.w("MapLedger", "export failed: ${it.javaClass.simpleName}") }.getOrDefault(false)
+    }
+
     // ---- Pure-Local 0ms Footprint Theater + Geodesic Transit Replay ----
 
     fun openStory(scope: FootprintScope? = null, sampleMode: Boolean = false) {
@@ -658,14 +670,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             scope = targetScope,
             report = report,
             routePoints = pts,
-            animatedRoutePoints = if (canAutoPlay && pts.isNotEmpty()) listOf(pts.first()) else pts,
-            movingPoint = if (canAutoPlay) report.stops.firstOrNull()?.point else null,
             highlightedPlaceIds = report.stops.map { it.placeId }.toSet(),
             replay = if (report.stops.isNotEmpty()) {
                 ReplayState(report.stops, currentIndex = 0, playing = canAutoPlay, showHud = canAutoPlay)
             } else null,
             revealTrigger = _story.value.revealTrigger + 1,
         )
+        _trail.value = if (canAutoPlay && pts.isNotEmpty()) listOf(pts.first()) else pts
+        _mover.value = if (canAutoPlay) report.stops.firstOrNull()?.point?.let { MoverState(it) } else null
 
         if (canAutoPlay) {
             startReplayLoop()
@@ -676,7 +688,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeStory() {
         stopReplayLoop()
-        _story.update { it.copy(active = false, movingPoint = null, movingTransitMode = null) }
+        _story.update { it.copy(active = false) }
+        _mover.value = null
+        _trail.value = emptyList()
         _mapCommands.tryEmit(MapCommand.ResetTilt)
     }
 
@@ -706,11 +720,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _story.update { st ->
             st.copy(
                 replay = st.replay?.copy(showHud = false, playing = false),
-                animatedRoutePoints = st.replay?.stops?.map { it.point } ?: st.routePoints,
-                movingPoint = null,
-                movingTransitMode = null,
             )
         }
+        _trail.value = _story.value.replay?.stops?.map { it.point } ?: _story.value.routePoints
+        _mover.value = null
         _mapCommands.tryEmit(MapCommand.ResetTilt)
         if (pts.isNotEmpty()) _mapCommands.tryEmit(MapCommand.FitBounds(pts))
     }
@@ -719,11 +732,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _mapCommands.tryEmit(MapCommand.OpenPlace(placeId))
     }
 
+    private var posterJob: Job? = null
+
+    /** Renders the 1080×1480 poster + PNG encode on a background thread, then hands the Uri to the UI. */
     fun shareStoryPoster(context: Context) {
         val report = _story.value.report ?: return
-        val uri = renderPersonaPosterPng(context, report, settings.value.walkerAvatar)
-        if (uri != null) _mapCommands.tryEmit(MapCommand.ShareImage(uri))
-        else _mapCommands.tryEmit(MapCommand.ShareText(report.shareTextFallback))
+        if (posterJob?.isActive == true) return
+        val appCtx = context.applicationContext
+        val avatar = settings.value.walkerAvatar
+        posterJob = viewModelScope.launch {
+            val uri = withContext(Dispatchers.Default) { renderPersonaPosterPng(appCtx, report, avatar) }
+            if (uri != null) _mapCommands.tryEmit(MapCommand.ShareImage(uri))
+            else _mapCommands.tryEmit(MapCommand.ShareText(report.shareTextFallback))
+        }
+    }
+
+    /** Called when the app returns to the foreground: roll the "本月" filter over and refresh widgets. */
+    fun onAppResumed(nowMs: Long = System.currentTimeMillis()) {
+        val start = settings.value.billingStartDay
+        val current = currentBillingMonth(start, nowMs)
+        val shown = _dateFilter.value
+        if (shown is DateFilter.BillingMonth && shown == lastAutoMonth && shown != current) {
+            _dateFilter.value = current
+        }
+        lastAutoMonth = current
+        WidgetUpdater.refresh(getApplication())
     }
 
     private fun easeInOutCubic(t: Float): Float =
@@ -767,7 +800,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         replayJob = viewModelScope.launch {
             val drawnTrail = stops.take(startIdx + 1)
                 .flatMap { st -> st.destPoint?.let { listOf(st.point, it) } ?: listOf(st.point) }
-                .toMutableList()
+                .toCollection(ArrayList())
             _mapCommands.tryEmit(MapCommand.FollowTrack(stops[startIdx].point, 16.0f, tilt = 38f))
             delay(1000)
 
@@ -789,6 +822,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val ctrlLng = (prev.lng + stop.point.lng) * 0.5 + (dLat / span) * (span * perpScale)
 
                     val steps = 72
+                    _story.update { st ->
+                        val curRs = st.replay ?: return@update st
+                        st.copy(replay = curRs.copy(currentIndex = idx - 1, playing = true, showHud = true))
+                    }
                     for (step in 1..steps) {
                         val t = easeInOutCubic(step.toFloat() / steps).toDouble()
                         val u = 1.0 - t
@@ -798,17 +835,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         drawnTrail.add(pt)
                         _mapCommands.tryEmit(MapCommand.FollowTrack(pt, legZoom, tilt = 40f))
-                        _story.update { st ->
-                            val curRs = st.replay ?: return@update st
-                            st.copy(
-                                replay = curRs.copy(currentIndex = idx - 1, playing = true, showHud = true),
-                                animatedRoutePoints = drawnTrail.toList(),
-                                movingPoint = pt,
-                                movingTransitMode = null,
-                                movingFacingRight = facingRight,
-                                walkTick = if (step % 3 == 0) st.walkTick + 1 else st.walkTick,
-                            )
-                        }
+                        // Per-frame updates go to the dedicated trail/mover flows only (no full StoryUiState copy,
+                        // no copy of the whole trail): the map collects them without recomposing the screen.
+                        _trail.value = TrailView(drawnTrail, drawnTrail.size)
+                        if (step % 3 == 0) walkTick++
+                        _mover.value = MoverState(pt, null, facingRight, 0f, 0.5f, walkTick)
                         delay(34)
                     }
                 }
@@ -817,12 +848,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val curRs = st.replay ?: return@update st
                     st.copy(
                         replay = curRs.copy(currentIndex = idx, playing = true, showHud = true),
-                        animatedRoutePoints = drawnTrail.toList(),
-                        movingPoint = stop.point,
-                        movingTransitMode = tm,
                         highlightedPlaceIds = setOf(stop.placeId),
                     )
                 }
+                _trail.value = TrailView(drawnTrail, drawnTrail.size)
+                _mover.value = MoverState(stop.point, tm, _mover.value?.facingRight ?: true, 0f, 0.5f, walkTick)
 
                 if (tm != null && dest != null) {
                     val distM = stop.point.distanceTo(dest)
@@ -849,15 +879,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val dLng = 2 * u * (ctrlLng - stop.point.lng) + 2 * t * (dest.lng - ctrlLng)
                         val angle = atan2(-dLat, dLng).toFloat()
                         _mapCommands.tryEmit(MapCommand.FollowTrack(pt, transitZoom, tilt = 32f))
-                        _story.update { st ->
-                            st.copy(
-                                animatedRoutePoints = drawnTrail.toList(),
-                                movingPoint = pt,
-                                movingTransitMode = tm,
-                                movingAngleRad = angle,
-                                movingAltitudeProgress = eased,
-                            )
-                        }
+                        _trail.value = TrailView(drawnTrail, drawnTrail.size)
+                        _mover.value = MoverState(pt, tm, true, angle, eased, walkTick)
                         delay(36)
                     }
                     delay(950)
@@ -878,12 +901,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val curRs = st.replay ?: return@update st
                 st.copy(
                     replay = curRs.copy(playing = false),
-                    animatedRoutePoints = drawnTrail.toList().ifEmpty { stops.map { it.point } },
-                    movingPoint = null,
-                    movingTransitMode = null,
                     revealTrigger = st.revealTrigger + 1,
                 )
             }
+            _trail.value = drawnTrail.toList().ifEmpty { stops.map { it.point } }
+            _mover.value = null
         }
     }
 
@@ -891,9 +913,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         replayJob?.cancel()
         replayJob = null
         _story.update { st ->
-            st.replay?.let { st.copy(replay = it.copy(playing = false), movingPoint = null, movingTransitMode = null) }
-                ?: st.copy(movingPoint = null, movingTransitMode = null)
+            st.replay?.let { st.copy(replay = it.copy(playing = false)) } ?: st
         }
+        _mover.value = null
     }
 
     private fun jumpToReplayStop(index: Int) {
@@ -904,12 +926,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _story.update {
             it.copy(
                 replay = cur.copy(currentIndex = safeIdx, playing = false, showHud = true),
-                animatedRoutePoints = cur.stops.take(safeIdx + 1).map { s -> s.point },
-                movingPoint = null,
-                movingTransitMode = null,
                 highlightedPlaceIds = setOf(stop.placeId),
             )
         }
+        _trail.value = cur.stops.take(safeIdx + 1).map { s -> s.point }
+        _mover.value = null
         val dest = stop.destPoint
         if (dest != null) _mapCommands.tryEmit(MapCommand.FitBounds(listOf(stop.point, dest)))
         else _mapCommands.tryEmit(MapCommand.FlyTo(stop.point, 16.4f))

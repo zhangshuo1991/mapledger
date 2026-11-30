@@ -30,8 +30,8 @@ android {
         applicationId = "com.mapledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
         manifestPlaceholders["AMAP_KEY"] = amapKey
         // Amap ships ARM-only native libs. arm64-v8a covers every current phone; pass -PwithArmv7 to also
         // package 32-bit ARM for old devices. x86_64 emulators run the arm64 libs via ARM translation.

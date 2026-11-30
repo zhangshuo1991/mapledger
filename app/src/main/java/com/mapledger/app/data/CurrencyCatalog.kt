@@ -151,8 +151,12 @@ class FxRateStore(context: Context) {
                     readTimeout = 6000
                     requestMethod = "GET"
                 }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
+                val body = try {
+                    if (conn.responseCode !in 200..299) return@runCatching false
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
                 val json = JSONObject(body)
                 val ratesObj = json.optJSONObject("rates") ?: return@runCatching false
                 val next = HashMap<String, Double>()
