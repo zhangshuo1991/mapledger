@@ -71,6 +71,7 @@ fun StoryOverlay(
     onFitRoute: () -> Unit,
     onOpenPlace: (String) -> Unit,
     onSharePoster: () -> Unit,
+    onOpen3D: (() -> Unit)? = null,
     onCycleWalker: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -487,6 +488,21 @@ fun StoryOverlay(
                                 Icon(Icons.Rounded.IosShare, null, tint = Color.White, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("分享全息人格海报", style = Type.bodyStrong.copy(color = Color.White), maxLines = 1, softWrap = false)
+                            }
+                            if (onOpen3D != null) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.horizontalGradient(listOf(Color(0xFF5B6CFF), Color(0xFFB45CFF))))
+                                        .clickable { view.hapticTick(haptics); onOpen3D() },
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("查看 3D 足迹月报", style = Type.bodyStrong.copy(color = Color.White), maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                         Spacer(Modifier.height(12.dp))
