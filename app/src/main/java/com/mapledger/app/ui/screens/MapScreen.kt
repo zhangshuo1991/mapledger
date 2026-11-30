@@ -1,5 +1,7 @@
 package com.mapledger.app.ui.screens
 
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -90,6 +92,8 @@ fun MapChrome(
     onOpenStory: () -> Unit,
     onOpenSettings: () -> Unit,
     onPinAnchor: (x: Int, y: Int) -> Unit,
+    /** Window-space centre of the 本月 total pill (the ledger entry): the save ceremony flies receipts into it. */
+    onLedgerAnchor: (androidx.compose.ui.geometry.Offset) -> Unit = {},
 ) {
     val p = LocalPalette.current
     val density = LocalDensity.current
@@ -154,6 +158,10 @@ fun MapChrome(
                     val src = remember { MutableInteractionSource() }
                     Column(
                         Modifier.pressScale(src, 0.96f)
+                            .onGloballyPositioned { c ->
+                                val tl = c.positionInRoot()
+                                onLedgerAnchor(androidx.compose.ui.geometry.Offset(tl.x + c.size.width / 2f, tl.y + c.size.height / 2f))
+                            }
                             .glassSurface(RoundedCornerShape(20.dp), elevation = 12.dp)
                             .clickable(src, null) { view.hapticTick(haptics); onOpenLedger() }
                             .padding(horizontal = 12.dp, vertical = 7.dp),

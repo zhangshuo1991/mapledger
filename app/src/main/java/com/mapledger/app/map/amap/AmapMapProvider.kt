@@ -198,6 +198,8 @@ private class AmapHolder(context: Context, initial: GeoPoint) : MapController {
             events.onPoiClick(poi.poiId, poi.name, GeoPoint(c.latitude, c.longitude))
         }
         map.setOnMapLongClickListener { ll ->
+            // Before the engine has a valid projection (e.g. auth still pending) Amap reports (0,0): ignore it.
+            if (ll == null || (kotlin.math.abs(ll.latitude) < 1e-6 && kotlin.math.abs(ll.longitude) < 1e-6)) return@setOnMapLongClickListener
             events.onMapLongClick(GeoPoint(ll.latitude, ll.longitude))
         }
     }

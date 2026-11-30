@@ -136,11 +136,14 @@ fun CinematicReplayLayer(
             val pulse = 0.5f + 0.5f * sin(frame / 1e9f * 9f)
             // Bloom
             drawCircle(
+                // Warm, normally-blended halo: additive bloom saturated to a flat white disc on light basemaps.
                 Brush.radialGradient(
-                    listOf(Color(0xFFFFF3C4).copy(alpha = 0.85f), Color(0xFFFFB74D).copy(alpha = 0.35f), Color.Transparent),
-                    center = head, radius = 44.dp.toPx() * (0.9f + 0.2f * pulse),
+                    0f to Color(0xFFFFE9A8).copy(alpha = 0.75f),
+                    0.35f to Color(0xFFFFB74D).copy(alpha = 0.42f),
+                    1f to Color(0x00FF8A3D),
+                    center = head, radius = 30.dp.toPx() * (0.9f + 0.2f * pulse),
                 ),
-                radius = 44.dp.toPx() * (0.9f + 0.2f * pulse), center = head, blendMode = BlendMode.Plus,
+                radius = 30.dp.toPx() * (0.9f + 0.2f * pulse), center = head,
             )
             drawCircle(Color.White, radius = 4.5.dp.toPx(), center = head)
             // Star flare
@@ -358,7 +361,8 @@ fun PosterMorphOverlay(
         Canvas(Modifier.fillMaxSize()) {
             val p = progress.value
             val poster = posterRect(size, density.density)
-            val routeArea = Rect(poster.left + 26.dp.toPx(), poster.top + 96.dp.toPx(), poster.right - 26.dp.toPx(), poster.top + poster.height * 0.58f)
+            // Between the header (period may wrap to 2 lines + title + tagline ≈ 140dp) and the stats row (≈ 77% down).
+            val routeArea = Rect(poster.left + 26.dp.toPx(), poster.top + 150.dp.toPx(), poster.right - 26.dp.toPx(), poster.top + poster.height * 0.72f)
             // scrim
             drawRect(Color(0xFF0B0E14).copy(alpha = 0.62f * ease(((p - 0.25f) / 0.5f).coerceIn(0f, 1f))))
             if (pts.size < 1) return@Canvas

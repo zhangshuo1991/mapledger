@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -302,12 +303,14 @@ fun SaveCeremonyOverlay(
             val receiptH = 214.dp
             val rwPx = receiptW.value * pxPerDp
             val rhPx = receiptH.value * pxPerDp
+            // Pins near the top of the screen leave little head-room: shrink the paper so it never prints off-screen.
+            val k = ((pinHead.y - 92f * pxPerDp) / rhPx).coerceIn(0.55f, 1f)
             // Printing: the paper rises out of a slot at the pin head; only what is above the slot is visible.
-            val revealedPx = rhPx * anim.reveal
-            val foldedH = rhPx / 2f
+            val revealedPx = rhPx * k * anim.reveal
+            val foldedH = rhPx * k / 2f
             val p0 = Offset(pinHead.x, pinHead.y - revealedPx)            // receipt top-left anchor (center x)
             val fly = anim.fly
-            val ctrl = Offset((p0.x + ledgerTarget.x) / 2f + (if (p0.x < w / 2) 1f else -1f) * w * 0.22f, minOf(p0.y, ledgerTarget.y) - 140f * pxPerDp)
+            val ctrl = Offset((p0.x + ledgerTarget.x) / 2f + (if (p0.x < w / 2) 1f else -1f) * w * 0.22f, (minOf(p0.y, ledgerTarget.y) - 140f * pxPerDp).coerceAtLeast(64f * pxPerDp))
             val endTop = Offset(ledgerTarget.x, ledgerTarget.y - foldedH * 0.18f)
             val u = 1f - fly
             val topCenter = Offset(
@@ -320,17 +323,17 @@ fun SaveCeremonyOverlay(
 
             Box(
                 Modifier
-                    .offset { IntOffset((topCenter.x - rwPx / 2f).roundToInt(), topCenter.y.roundToInt()) }
+                    .offset { IntOffset((topCenter.x - rwPx / 2f).roundToInt(), topCenter.y.roundToInt()) } // scaled about top-centre
                     .size(receiptW, receiptH)
                     .graphicsLayer {
                         alpha = anim.receiptAlpha
-                        scaleX = flyScale; scaleY = flyScale
+                        scaleX = flyScale * k; scaleY = flyScale * k
                         transformOrigin = TransformOrigin(0.5f, 0f)
                         rotationZ = -8f * fly + 4f * anim.fold
                         // Clip to the part above the slot while printing.
                         if (clipBottom != Float.MAX_VALUE) {
                             clip = true
-                            shape = SlotClipShape(visibleHeightPx = (clipBottom - topCenter.y).coerceAtLeast(0f))
+                            shape = SlotClipShape(visibleHeightPx = ((clipBottom - topCenter.y) / k).coerceAtLeast(0f))
                         }
                     }
             ) {
@@ -382,7 +385,10 @@ private fun ReceiptFace(ev: SavedEvent, currencySymbol: String, w: androidx.comp
     val ink = Color(0xFF2B2622)
     val time = remember(ev.nonce) { SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date()) }
     Box(
-        Modifier.size(w, h)
+        // Unbounded + top-aligned: each fold half is only h/2 tall, but the face must keep its full size
+        // (a plain size() was squeezed to h/2, cutting off the total, barcode and the whole bottom half).
+        Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+            .size(w, h)
             .drawBehind { drawReceiptPaper(cat.color) }
             .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 18.dp)
     ) {
