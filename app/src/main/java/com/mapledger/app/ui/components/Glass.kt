@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mapledger.app.ui.motion.liquidGlassHighlight
 import com.mapledger.app.ui.theme.LocalBlurEnabled
 import com.mapledger.app.ui.theme.LocalPalette
 import dev.chrisbanes.haze.HazeState
@@ -105,7 +106,7 @@ fun Modifier.glassSurface(
             )
         ),
         shape = shape,
-    )
+    ).liquidGlassHighlight(shape)
 }
 
 /**
