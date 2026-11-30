@@ -273,6 +273,17 @@ struct RootMapView: View {
         }
         .preferredColorScheme(vm.settings.themeMode.colorScheme)
         .tint(accentColor)
+        .alert(
+            "保存失败",
+            isPresented: Binding(
+                get: { vm.persistenceError != nil },
+                set: { if !$0 { vm.persistenceError = nil } }
+            )
+        ) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(vm.persistenceError ?? "")
+        }
         .task {
             vm.attachModelContext(modelContext)
             if !locatedOnce {

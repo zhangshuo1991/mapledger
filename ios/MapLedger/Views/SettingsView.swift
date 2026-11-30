@@ -14,6 +14,7 @@ struct SettingsView: View {
     @Namespace private var glassNS
     @State private var budgetText: String = ""
     @State private var vaultPassphrase: String = ""
+    @State private var vaultBusy: Bool = false
     @State private var cloudKitStatus: String = "检测中…"
     @State private var showVaultImporter = false
     @State private var showClearOverridesAlert = false
@@ -83,12 +84,17 @@ struct SettingsView: View {
             ) { result in
                 switch result {
                 case let .success(url):
-                    do {
-                        let count = try vm.importEncryptedVault(from: url, passphrase: vaultPassphrase)
-                        EncryptedVaultService.savePassphrase(vaultPassphrase)
-                        noticeText = "解密恢复完成：新增 \(count) 条记录"
-                    } catch {
-                        noticeText = error.localizedDescription
+                    let pass = vaultPassphrase
+                    vaultBusy = true
+                    Task {
+                        defer { vaultBusy = false }
+                        do {
+                            let count = try await vm.importEncryptedVault(from: url, passphrase: pass)
+                            EncryptedVaultService.savePassphrase(pass)
+                            noticeText = "解密恢复完成：新增 \(count) 条记录"
+                        } catch {
+                            noticeText = error.localizedDescription
+                        }
                     }
                 case let .failure(err):
                     noticeText = err.localizedDescription
@@ -120,7 +126,9 @@ struct SettingsView: View {
                     hapticsEnabled: settings.hapticsEnabled,
                     accentColor: accent
                 ) { code in
+                    let old = settings.primaryCurrency
                     settings.primaryCurrency = code
+                    vm.rebaseCurrency(from: old, to: settings.primaryCurrency)
                 }
             }
             .sheet(isPresented: $showSecondaryCurrencyPicker) {
@@ -607,7 +615,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("同步口令（至少 4 位）")
+                    Text("同步口令（新快照至少 \(EncryptedVaultService.minSealPassphraseLength) 位）")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                     SecureField("设置或输入用于加解密的口令", text: $vaultPassphrase)
@@ -626,17 +634,23 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Button {
                         Haptics.tick(settings.hapticsEnabled)
-                        do {
-                            let url = try vm.exportEncryptedVault(passphrase: vaultPassphrase)
-                            EncryptedVaultService.savePassphrase(vaultPassphrase)
-                            shareItem = ShareExportPayload(items: [url])
-                        } catch {
-                            noticeText = error.localizedDescription
+                        guard !vaultBusy else { return }
+                        let pass = vaultPassphrase
+                        vaultBusy = true
+                        Task {
+                            defer { vaultBusy = false }
+                            do {
+                                let url = try await vm.exportEncryptedVault(passphrase: pass)
+                                EncryptedVaultService.savePassphrase(pass)
+                                shareItem = ShareExportPayload(items: [url])
+                            } catch {
+                                noticeText = error.localizedDescription
+                            }
                         }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "lock.doc.fill")
-                            Text("导出加密快照")
+                            Text(vaultBusy ? "加密中…" : "导出加密快照")
                                 .font(.caption.weight(.semibold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
@@ -645,13 +659,14 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
                         .background(accent, in: Capsule())
-                        .modifier(LiquidBadgeSheenModifier(active: vaultPassphrase.count >= 4))
+                        .modifier(LiquidBadgeSheenModifier(active: vaultPassphrase.count >= EncryptedVaultService.minSealPassphraseLength))
                     }
                     .buttonStyle(.plain)
 
                     Button {
                         Haptics.tick(settings.hapticsEnabled)
-                        guard vaultPassphrase.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4 else {
+                        guard !vaultBusy,
+                              vaultPassphrase.trimmingCharacters(in: .whitespacesAndNewlines).count >= EncryptedVaultService.minOpenPassphraseLength else {
                             noticeText = VaultError.emptyPassphrase.localizedDescription
                             return
                         }

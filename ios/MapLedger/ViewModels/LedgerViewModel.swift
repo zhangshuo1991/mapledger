@@ -38,6 +38,8 @@ final class LedgerViewModel {
     var story = StoryUiState()
 
     var savedToast: SavedToastEvent? = nil
+    /// Set when a SwiftData save fails; RootMapView shows it in an alert.
+    var persistenceError: String? = nil
     var deletedForUndo: ExpenseItem? = nil
 
     var cameraCommand: MapCameraCommand? = nil
@@ -70,6 +72,19 @@ final class LedgerViewModel {
         guard modelContext == nil else { return }
         modelContext = context
         reloadLedger()
+    }
+
+    /// Saves the context; on failure rolls back, surfaces the error and returns false.
+    @discardableResult
+    private func persist(_ ctx: ModelContext) -> Bool {
+        do {
+            try ctx.save()
+            return true
+        } catch {
+            ctx.rollback()
+            persistenceError = "保存失败：\(error.localizedDescription)"
+            return false
+        }
     }
 
     func reloadLedger() {
@@ -379,7 +394,7 @@ final class LedgerViewModel {
             ))
             toastAmount = primaryAmt
         }
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
 
         let toast = SavedToastEvent(
@@ -423,7 +438,7 @@ final class LedgerViewModel {
         item.fxRateSnapshot = fx
         item.amountCents = primaryAmt
 
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
 
         let toast = SavedToastEvent(
@@ -443,6 +458,32 @@ final class LedgerViewModel {
         }
     }
 
+    /// Re-expresses every record in the new primary currency from its original
+    /// amount + currency, so totals never mix currencies after a primary switch.
+    func rebaseCurrency(from oldCode: String, to newCode: String) {
+        guard let ctx = modelContext else { return }
+        let old = CurrencyCatalog.normalize(oldCode)
+        let target = CurrencyCatalog.normalize(newCode)
+        guard old != target else { return }
+        for e in allExpenses {
+            let cur = CurrencyCatalog.normalize(e.currencyCode)
+            let orig = e.effectiveOriginalCents
+            e.originalAmountCents = orig
+            if cur == target {
+                e.amountCents = orig
+                e.fxRateSnapshot = 1.0
+            } else {
+                e.amountCents = max(1, CurrencyCatalog.convertCents(orig, from: cur, to: target))
+                e.fxRateSnapshot = CurrencyCatalog.rate(from: cur, to: target)
+            }
+            if e.installmentFeeCents > 0 {
+                e.installmentFeeCents = CurrencyCatalog.convertCents(e.installmentFeeCents, from: old, to: target)
+            }
+        }
+        guard persist(ctx) else { reloadLedger(); return }
+        reloadLedger()
+    }
+
     func installmentGroup(id groupId: String) -> [ExpenseItem] {
         guard !groupId.isEmpty else { return [] }
         return allExpenses
@@ -454,8 +495,11 @@ final class LedgerViewModel {
         guard let ctx = modelContext, newPerPeriodOriginalCents > 0, !target.installmentGroupId.isEmpty else { return }
         let primaryCur = CurrencyCatalog.normalize(settings.primaryCurrency)
         let group = installmentGroup(id: target.installmentGroupId)
+        // Only the chosen period plus not-yet-due periods change; periods that are
+        // already due (createdAt <= now) keep their recorded amount.
+        let now = Date()
         let targets = applyToRemaining
-            ? group.filter { $0.installmentIndex >= target.installmentIndex }
+            ? group.filter { $0.id == target.id || ($0.installmentIndex >= target.installmentIndex && $0.createdAt > now) }
             : group.filter { $0.id == target.id }
         for item in targets {
             item.originalAmountCents = newPerPeriodOriginalCents
@@ -465,15 +509,18 @@ final class LedgerViewModel {
                 item.amountCents = max(1, Int64((Double(newPerPeriodOriginalCents) * item.fxRateSnapshot).rounded()))
             }
         }
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
     }
 
     func updateInstallmentTotal(groupId: String, newTotal: Int, perPeriodOriginalCents: Int64) {
         guard let ctx = modelContext, !groupId.isEmpty, perPeriodOriginalCents > 0 else { return }
-        let n = min(max(newTotal, 2), 36)
         let existing = installmentGroup(id: groupId)
         guard let base = existing.first else { return }
+        let now = Date()
+        // Can't shrink below the periods that are already due.
+        let paidCount = existing.filter { $0.createdAt <= now }.count
+        let n = min(max(newTotal, max(2, paidCount)), 36)
         let primaryCur = CurrencyCatalog.normalize(settings.primaryCurrency)
         let primaryPer: Int64 = base.currencyCode.caseInsensitiveCompare(primaryCur) == .orderedSame
             ? perPeriodOriginalCents
@@ -482,9 +529,11 @@ final class LedgerViewModel {
         for (idx, item) in existing.prefix(n).enumerated() {
             item.installmentIndex = idx + 1
             item.installmentTotal = n
-            item.originalAmountCents = perPeriodOriginalCents
-            item.amountCents = primaryPer
             item.showOnMap = (idx == 0)
+            if item.createdAt > now {
+                item.originalAmountCents = perPeriodOriginalCents
+                item.amountCents = primaryPer
+            }
         }
         if existing.count > n {
             for extra in existing.dropFirst(n) {
@@ -515,7 +564,7 @@ final class LedgerViewModel {
                 ))
             }
         }
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
     }
 
@@ -530,11 +579,15 @@ final class LedgerViewModel {
         target.originalAmountCents = sumOrig
         target.amountCents = sumPrimary
         target.installmentTotal = target.installmentIndex
+        // Keep "x / N" consistent for the periods before the settled one.
+        for earlier in group where earlier.installmentIndex < target.installmentIndex {
+            earlier.installmentTotal = target.installmentIndex
+        }
         target.note = target.note.isEmpty ? "提前结清" : "\(target.note) · 提前结清"
         for extra in remaining where extra.id != target.id {
             ctx.delete(extra)
         }
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
     }
 
@@ -542,7 +595,7 @@ final class LedgerViewModel {
         guard let ctx = modelContext, !groupId.isEmpty else { return }
         let group = installmentGroup(id: groupId)
         group.forEach { ctx.delete($0) }
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
     }
 
@@ -579,7 +632,7 @@ final class LedgerViewModel {
             originalAmountCents: amountCents
         )
         ctx.insert(item)
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
 
         cameraCommand = .fitBounds(coords: [origin.coord, dest.coord])
@@ -605,7 +658,7 @@ final class LedgerViewModel {
         return (try? await searchService.searchNationwide(query, anchor: anchor)) ?? []
     }
 
-    func exportEncryptedVault(passphrase: String) throws -> URL {
+    func exportEncryptedVault(passphrase: String) async throws -> URL {
         guard let ctx = modelContext else { throw VaultError.invalidEnvelope }
         let ovList = (try? ctx.fetch(FetchDescriptor<PlaceCategoryOverride>())) ?? []
         let snapshot = VaultSnapshot(
@@ -654,25 +707,38 @@ final class LedgerViewModel {
             },
             overrides: ovList.map { VaultOverrideRecord(placeId: $0.placeId, categoryRaw: $0.categoryRaw) }
         )
-        let sealed = try EncryptedVaultService.seal(snapshot: snapshot, passphrase: passphrase)
-        return try EncryptedVaultService.writeEncryptedSnapshot(sealed)
+        // PBKDF2 (600k rounds) + AES-GCM run off the main actor so the UI stays responsive.
+        return try await Task.detached(priority: .userInitiated) {
+            let sealed = try EncryptedVaultService.seal(snapshot: snapshot, passphrase: passphrase)
+            return try EncryptedVaultService.writeEncryptedSnapshot(sealed)
+        }.value
     }
 
-    func importEncryptedVault(from url: URL, passphrase: String) throws -> Int {
+    func importEncryptedVault(from url: URL, passphrase: String) async throws -> Int {
         guard let ctx = modelContext else { throw VaultError.invalidEnvelope }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
-        let snapshot = try EncryptedVaultService.open(data: data, passphrase: passphrase)
+        let snapshot: VaultSnapshot = try await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let data = try Data(contentsOf: url)
+            return try EncryptedVaultService.open(data: data, passphrase: passphrase)
+        }.value
+        let primaryCur = CurrencyCatalog.normalize(settings.primaryCurrency)
 
         let existingIds = Set(allExpenses.map(\.id))
         var insertedCount = 0
         for rec in snapshot.expenses {
             let uuid = UUID(uuidString: rec.id) ?? UUID()
             if existingIds.contains(uuid) { continue }
+            // The snapshot may come from a device with another primary currency:
+            // re-express the amount in this device's primary currency.
+            let recCur = CurrencyCatalog.normalize(rec.currencyCode ?? "CNY")
+            let recOrig = rec.originalAmountCents ?? rec.amountCents
+            let localAmount: Int64 = recCur == primaryCur
+                ? recOrig
+                : (rec.currencyCode == nil ? rec.amountCents : max(1, CurrencyCatalog.convertCents(recOrig, from: recCur, to: primaryCur)))
             ctx.insert(ExpenseItem(
                 id: uuid,
-                amountCents: rec.amountCents,
+                amountCents: localAmount,
                 categoryRaw: rec.categoryRaw,
                 placeId: rec.placeId,
                 placeName: rec.placeName,
@@ -690,7 +756,7 @@ final class LedgerViewModel {
                 hasCoord: rec.hasCoord,
                 currencyCode: rec.currencyCode ?? "CNY",
                 originalAmountCents: rec.originalAmountCents ?? rec.amountCents,
-                fxRateSnapshot: rec.fxRateSnapshot ?? 1.0,
+                fxRateSnapshot: recCur == primaryCur ? 1.0 : CurrencyCatalog.rate(from: recCur, to: primaryCur),
                 installmentGroupId: rec.installmentGroupId ?? "",
                 installmentIndex: rec.installmentIndex ?? 0,
                 installmentTotal: rec.installmentTotal ?? 0,
@@ -718,7 +784,13 @@ final class LedgerViewModel {
             ctx.insert(PlaceCategoryOverride(placeId: ov.placeId, categoryRaw: ov.categoryRaw))
         }
 
-        try? ctx.save()
+        do {
+            try ctx.save()
+        } catch {
+            ctx.rollback()
+            reloadLedger()
+            throw error
+        }
         reloadLedger()
         return insertedCount
     }
@@ -739,7 +811,7 @@ final class LedgerViewModel {
             isOnline: item.isOnline
         )
         ctx.delete(item)
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
 
         deletedForUndo = snapshot
@@ -755,7 +827,7 @@ final class LedgerViewModel {
         undoTask?.cancel()
         deletedForUndo = nil
         ctx.insert(item)
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
     }
 
@@ -763,7 +835,7 @@ final class LedgerViewModel {
         guard let ctx = modelContext else { return }
         let list = (try? ctx.fetch(FetchDescriptor<PlaceCategoryOverride>())) ?? []
         list.forEach { ctx.delete($0) }
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
     }
 
@@ -771,7 +843,7 @@ final class LedgerViewModel {
         guard let ctx = modelContext else { return }
         let list = (try? ctx.fetch(FetchDescriptor<ExpenseItem>())) ?? []
         list.forEach { ctx.delete($0) }
-        try? ctx.save()
+        guard persist(ctx) else { reloadLedger(); return }
         reloadLedger()
     }
 
