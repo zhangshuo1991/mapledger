@@ -111,3 +111,22 @@ Bugs -> fixed (Run 6 build):
 - PASS dark mode (release): ledger + map + sheet dark, light status-bar icons, dark map style (r12, r13).
 - PASS logcat: no FATAL / AndroidRuntime / ANR entries for the whole Run 8.
 - Run 8 RESULT: PASS (signed release build, R8, arm64).
+
+## Run 9 — 0.2.1 review fixes (branch review-fixes, signed RELEASE, emulator ml34 API 34 x86_64/TCG)
+Build: `assembleRelease assembleDebug testDebugUnitTest lintDebug` OK; 25/25 unit tests pass (also with TZ=Asia/Shanghai, UTC, America/New_York, Pacific/Auckland); lint 0 errors. Screenshots: /workspace/mapledger-shots/f*.png (box).
+- [x] Upgrade 0.2.0 (vc2) → 0.2.1 (vc3) over existing data via `pm install -r`: month total ¥75.00 kept (f01 → f02); later re-upgrades also kept data (f27, f33).
+- [x] Online record in USD: $10 → ≈¥66.64, total ¥141.64 (f04, f05).
+- [x] Primary currency CNY→USD: total $21.25 (=10 + 75/6.664); back to CNY: ¥141.64 again — amounts rebased from originals (f06, f07).
+- [x] Ledger list, per-record original amount shown ($10.00 under ¥66.64) (f08).
+- [x] Swipe delete + undo; found & fixed stale-row restore after an installment edit (SwipeRow now uses rememberUpdatedState); re-verified: edited ¥450 1/3 row restored as ¥450 1/3 (f28, f29).
+- [x] Installment 6×¥600: edit from period 4 with "remaining" → periods 4–6 ¥500, total ¥3,300; settle from 4 → 4/4 ¥1,500 and earlier rows show x/4, total still ¥3,300; resize to 3 → 1/3, 2/3, 3/3 consistent (f15–f20).
+- [x] Long-press pin (reverse geocode fails → "lat, lng" fallback name with '.' decimals), two offline records saved (f23, f24).
+- [x] Replay: incremental route polyline + mover reach stop 2/2, no crash; Choreographer frame skips only (TCG) (f25, f26).
+- [x] CSV export via SAF: new `coordSystem` column (GCJ-02 for Shanghai pins, empty for online rows) (f31, f32).
+- [x] Dark mode settings + corrected privacy card text (map/search + FX are the only network use) (f34, f35); version shows v0.2.1.
+- [x] Poster share: chooser opens (f38); after ClipData fix (83e7c4a) the chooser shows the rendered poster preview (f39). Poster rendered off the main thread, no ANR.
+- [x] DEBUG build (debug.keystore; needs uninstall because the signature differs, so release data was wiped after the release tests): fresh install shows the new privacy screen (A2UI gone, 汇率联网 open.er-api.com point) (f40); online ¥20 record saved, total ¥20.00 (f44); no FATAL/ANR in logcat.
+- [ ] Amap with the DEBUG key: also INVALID_USER_SCODE (f41) — neither cert SHA1 is currently accepted by the Amap key's console binding.
+- [ ] Home-screen widget: NOT verifiable — this emulator image has no launcher (HOME = Settings FallbackHome), so widgets can't be placed; no alarm is scheduled without widgets (by design).
+- [ ] Amap: map tiles render, but nearby/keyword search and reverse geocode return "地图服务鉴权失败" (INVALID_USER_SCODE) with the release key — Amap console SHA1/package binding must be fixed by the owner.
+- [ ] iOS: syntax-checked with `swiftc -parse` (Swift 6.0.3 Linux) and CoordinateSystem unit-checked (Beijing 39.9087,116.3975 → 39.910103,116.403744; HK/Macau/Taipei/Kinmen/Tokyo = WGS-84; Shenzhen/Sanya = GCJ-02). Not built or run — needs Xcode.

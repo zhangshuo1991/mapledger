@@ -18,3 +18,6 @@ local.properties
 amap.key
 keystore.properties
 secrets.properties
+# Large QA artefacts (existing tracked files kept; new ones ignored)
+ios/test-screenshots/
+ios/bug-reports/

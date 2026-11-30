@@ -55,10 +55,14 @@ ui/      Compose UI: PrivacyScreen, MapChrome (center pin + physical draggable s
 To swap the backend (e.g. Tencent, MapLibre/OSM outside China) implement `MapProvider`, `PlaceSearch`,
 `LocationProvider` and change the three constructors in `AppRoot`/`MainViewModel`.
 
-## Coordinates (GCJ-02)
-Everything in v1 stays in Amap's GCJ-02 datum (map, location SDK, POIs) so there is no offset inside China.
-If you ever mix in WGS-84 data (raw GPS, OSM, Google), convert with `CoordinateConverter` first — otherwise
-points shift ~300–600 m in mainland China. Outside mainland China Amap data is sparse.
+## Coordinates (stored system)
+Stored coordinates are **map-native**: GCJ-02 inside mainland China (Amap on Android, Apple Maps China on iOS)
+and WGS-84 everywhere else, including Hong Kong, Macau and Taiwan. The rule lives in
+`app/src/main/java/com/mapledger/app/data/CoordSystem.kt` and is mirrored by `CoordinateSystem` in
+`ios/MapLedger/Services/LocationService.swift`. iOS CoreLocation returns WGS-84 and is converted on arrival;
+CLGeocoder is called with WGS-84. CSV/JSON exports carry a `coordSystem` field per row.
+Points saved by iOS builds before 0.2.1 in mainland China were stored as raw WGS-84 and sit ~300–600 m off;
+they can't be told apart automatically.
 
 ## Notes
 - Amap only ships ARM native libs. The APK packages **arm64-v8a only** (compressed, release ≈ 25 MB);
@@ -66,6 +70,10 @@ points shift ~300–600 m in mainland China. Outside mainland China Amap data is
   libs run through the image's ARM translation (Android 11+ google_apis images) — slow but functional.
 - Testing notes and the emulator test log are in `TESTING.md`.
 - Fallback city when location is denied: 上海人民广场.
+- Cloud sync: the old CloudBase/A2UI cloud function was removed from the repo. If any remote/cloud feature is
+  reintroduced it must default to **OFF** and be opt-in, and the privacy screen must say so.
+- Generated QA screenshots (`ios/test-screenshots/`, `ios/bug-reports/`) are git-ignored; keep them local.
+  The older copies still exist in git history (only a history rewrite would remove them).
 
 ## Gradle wrapper jar
 
