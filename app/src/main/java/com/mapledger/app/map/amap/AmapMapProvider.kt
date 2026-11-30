@@ -262,6 +262,40 @@ private class AmapHolder(context: Context, initial: GeoPoint) : MapController {
         map.setPointToCenter(xPx, yPx)
     }
 
+    private val hiddenPins = HashSet<String>()
+
+    override fun screenPoint(point: GeoPoint): androidx.compose.ui.geometry.Offset? = runCatching {
+        val p = map.projection.toScreenLocation(LatLng(point.lat, point.lng))
+        androidx.compose.ui.geometry.Offset(p.x.toFloat(), p.y.toFloat())
+    }.getOrNull()
+
+    override fun setPinHidden(placeId: String, hidden: Boolean) {
+        if (hidden) hiddenPins.add(placeId) else hiddenPins.remove(placeId)
+        markers[placeId]?.isVisible = !hidden
+    }
+
+    override fun cinematicFly(point: GeoPoint, zoom: Float, tilt: Float, bearing: Float, durationMs: Long) {
+        userGesture = false
+        runCatching {
+            val cam = CameraPosition(LatLng(point.lat, point.lng), zoom, tilt.coerceIn(0f, 60f), bearing)
+            map.animateCamera(CameraUpdateFactory.newCameraPosition(cam), durationMs, null)
+        }
+    }
+
+    override fun bearing(): Float = runCatching { map.cameraPosition.bearing }.getOrDefault(0f)
+
+    override fun snapshot(onResult: (android.graphics.Bitmap?) -> Unit) {
+        var done = false
+        fun once(b: android.graphics.Bitmap?) { if (!done) { done = true; onResult(b) } }
+        val ok = runCatching {
+            map.getMapScreenShot(object : AMap.OnMapScreenShotListener {
+                override fun onMapScreenShot(bitmap: android.graphics.Bitmap?) { once(bitmap) }
+                override fun onMapScreenShot(bitmap: android.graphics.Bitmap?, status: Int) { once(bitmap) }
+            })
+        }.isSuccess
+        if (!ok) once(null)
+    }
+
     override fun bouncePin(placeId: String) {
         val m = markers[placeId] ?: return
         m.setAnimation(ScaleAnimation(0.2f, 1f, 0.2f, 1f).apply {
@@ -459,6 +493,7 @@ private class AmapHolder(context: Context, initial: GeoPoint) : MapController {
                         .alpha(alpha),
                 )
                 m.`object` = pin.placeId
+                if (pin.placeId in hiddenPins) m.isVisible = false
                 markers[pin.placeId] = m
             }
             pinState[pin.placeId] = pin

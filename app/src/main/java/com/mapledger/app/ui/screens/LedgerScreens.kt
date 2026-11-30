@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +70,7 @@ fun LedgerScreen(
     onManageInstallment: (Expense) -> Unit = {},
     onDelete: (Expense) -> Unit,
     undoGeneration: Int = 0,
+    onOpen3D: (() -> Unit)? = null,
 ) {
     val p = LocalPalette.current
     val view = LocalView.current
@@ -144,6 +146,21 @@ fun LedgerScreen(
                                 else Modifier.glassSurface(CircleShape, elevation = 4.dp)
                             )
                             .clickable { view.hapticTick(haptics); channelFilter = cf; selectedDayStart = null }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                if (onOpen3D != null) {
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "3D 月报",
+                        style = Type.caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Brush.horizontalGradient(listOf(Color(0xFF5B6CFF), Color(0xFFB45CFF))))
+                            .clickable { view.hapticTick(haptics); onOpen3D() }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }

@@ -54,6 +54,9 @@ data class SavedEvent(
     val category: Category,
     val nonce: Long,
     val isOnline: Boolean = false,
+    val point: GeoPoint? = null,
+    val placeName: String = "",
+    val isEdit: Boolean = false,
 )
 
 @Immutable
@@ -79,12 +82,17 @@ private class TrailView(private val backing: ArrayList<GeoPoint>, override val s
 sealed interface MapCommand {
     data class FlyTo(val point: GeoPoint, val zoom: Float? = 16.5f) : MapCommand
     data class FitBounds(val points: List<GeoPoint>) : MapCommand
-    data class FollowTrack(val point: GeoPoint, val zoom: Float, val tilt: Float = 38f) : MapCommand
+    data class FollowTrack(val point: GeoPoint, val zoom: Float, val tilt: Float = 38f, val bearing: Float = 0f) : MapCommand
+    /** Animated cinematic move (SDK animateCamera with tilt + bearing). */
+    data class Cinematic(val point: GeoPoint, val zoom: Float, val tilt: Float, val bearing: Float, val durationMs: Long) : MapCommand
     data object ResetTilt : MapCommand
     data class ShareText(val text: String) : MapCommand
     data class ShareImage(val uri: Uri) : MapCommand
     data class OpenPlace(val placeId: String) : MapCommand
 }
+
+/** A shop card that pops up on the map as the replay passes a stop. */
+data class StopPop(val index: Int, val stop: com.mapledger.app.data.ReplayStop, val nonce: Long = System.nanoTime())
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -102,6 +110,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val fxStore = FxRateStore(app)
 
     val settings: StateFlow<AppSettings> = settingsRepo.settings
+
+    // ---- Weather ambience (easter egg) ----
+    private val weatherService = WeatherService()
+    private val _weather = MutableStateFlow<WeatherNow?>(null)
+    val weather: StateFlow<WeatherNow?> = _weather.asStateFlow()
+    private val _weatherPreview = MutableStateFlow(WeatherPreview.LIVE)
+    val weatherPreview: StateFlow<WeatherPreview> = _weatherPreview.asStateFlow()
+    private var weatherAt: GeoPoint? = null
+    private var weatherJob: Job? = null
+
+    fun setWeatherPreview(p: WeatherPreview) { _weatherPreview.value = p }
+
+    /** Refresh at most every 30 minutes, or when the user moved > 20 km. */
+    fun refreshWeather(point: GeoPoint, force: Boolean = false) {
+        if (!settings.value.weatherAmbience) return
+        val last = _weather.value
+        val fresh = last != null && System.currentTimeMillis() - last.fetchedAt < 30 * 60_000L
+        val near = weatherAt?.let { it.distanceTo(point) < 20_000 } == true
+        if (!force && fresh && near) return
+        if (weatherJob?.isActive == true) return
+        weatherJob = viewModelScope.launch {
+            weatherService.fetch(point.lat, point.lng)?.let {
+                _weather.value = it
+                weatherAt = point
+            }
+        }
+    }
 
     private val _dateFilter = MutableStateFlow<DateFilter>(currentBillingMonth(settings.value.billingStartDay))
     /** The billing month that was "current" when we last checked; only that filter auto-rolls into the new month. */
@@ -167,6 +202,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var searchJob: Job? = null
     private var keywordJob: Job? = null
     private var replayJob: Job? = null
+
+    /** Cinematic replay (bearing-following camera, stop pops, poster morph); set by the UI from the motion policy. */
+    @Volatile var cinematic: Boolean = false
+    private val _stopPops = MutableSharedFlow<StopPop>(extraBufferCapacity = 8)
+    val stopPops: SharedFlow<StopPop> = _stopPops
+    private val _posterMorph = MutableSharedFlow<FootprintReport>(extraBufferCapacity = 1)
+    /** Emitted when a cinematic replay finishes on its own: the UI morphs the route into the poster. */
+    val posterMorph: SharedFlow<FootprintReport> = _posterMorph
+    private var camBearing = 0f
+
+    /** Compass bearing (degrees clockwise from north) from [a] to [b]. */
+    private fun bearingOf(a: GeoPoint, b: GeoPoint): Float {
+        val dLat = b.lat - a.lat
+        val dLng = (b.lng - a.lng) * kotlin.math.cos(Math.toRadians(a.lat))
+        if (kotlin.math.abs(dLat) < 1e-9 && kotlin.math.abs(dLng) < 1e-9) return camBearing
+        return ((Math.toDegrees(kotlin.math.atan2(dLng, dLat)) + 360.0) % 360.0).toFloat()
+    }
+
+    /** Low-pass the camera bearing along the shortest arc so the camera swings smoothly. */
+    private fun steerBearing(target: Float, k: Float = 0.08f): Float {
+        var d = (target - camBearing) % 360f
+        if (d > 180f) d -= 360f
+        if (d < -180f) d += 360f
+        camBearing = (camBearing + d * k + 360f) % 360f
+        return camBearing
+    }
     private var lastSearch: GeoPoint? = null
     private var lastRadius: Int = settings.value.searchRadiusM
 
@@ -425,7 +486,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 dao.insertAll(list)
                 val firstAmount = list.firstOrNull()?.amountCents ?: amountCents
-                _saved.tryEmit(SavedEvent(resolvedId, firstAmount, category, System.nanoTime(), place.isOnline || !effectiveHasCoord))
+                _saved.tryEmit(SavedEvent(resolvedId, firstAmount, category, System.nanoTime(), place.isOnline || !effectiveHasCoord, place.point, resolvedName))
             } else {
                 val primaryAmount = if (origCur == primaryCur) amountCents else fxStore.convertCents(amountCents, origCur, primaryCur)
                 dao.insert(
@@ -446,7 +507,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         fxRateSnapshot = fx,
                     )
                 )
-                _saved.tryEmit(SavedEvent(resolvedId, primaryAmount, category, System.nanoTime(), place.isOnline || !effectiveHasCoord))
+                _saved.tryEmit(SavedEvent(resolvedId, primaryAmount, category, System.nanoTime(), place.isOnline || !effectiveHasCoord, place.point, resolvedName))
             }
             WidgetUpdater.refresh(getApplication())
         }
@@ -486,7 +547,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             )
             WidgetUpdater.refresh(getApplication())
-            _saved.tryEmit(SavedEvent(existing.placeId, primaryAmount, category, System.nanoTime(), existing.isOnline || !existing.hasCoord))
+            _saved.tryEmit(SavedEvent(existing.placeId, primaryAmount, category, System.nanoTime(), existing.isOnline || !existing.hasCoord, GeoPoint(existing.lat, existing.lng), existing.placeName, isEdit = true))
         }
     }
 
@@ -789,6 +850,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Replay timings honour the system animator duration scale (0 → treated as 1; motion is off then anyway). */
+    private fun animScaled(ms: Long): Long =
+        (ms * runCatching {
+            android.provider.Settings.Global.getFloat(
+                getApplication<Application>().contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
+            )
+        }.getOrDefault(1f).let { if (it <= 0f) 1f else it }).toLong()
+
     private fun startReplayLoop() {
         val rs = _story.value.replay ?: return
         if (rs.stops.isEmpty()) return
@@ -801,8 +871,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val drawnTrail = stops.take(startIdx + 1)
                 .flatMap { st -> st.destPoint?.let { listOf(st.point, it) } ?: listOf(st.point) }
                 .toCollection(ArrayList())
-            _mapCommands.tryEmit(MapCommand.FollowTrack(stops[startIdx].point, 16.0f, tilt = 38f))
-            delay(1000)
+            val cine = cinematic
+            camBearing = if (cine && stops.size > startIdx + 1) bearingOf(stops[startIdx].point, stops[startIdx + 1].point) else 0f
+            if (cine) {
+                // Establishing shot: swoop down from high above onto the first stop.
+                _mapCommands.tryEmit(MapCommand.Cinematic(stops[startIdx].point, 13.5f, 20f, camBearing - 40f, animScaled(10))) 
+                delay(animScaled(60))
+                _mapCommands.tryEmit(MapCommand.Cinematic(stops[startIdx].point, 16.6f, 55f, camBearing, animScaled(1400))) 
+                _stopPops.tryEmit(StopPop(startIdx, stops[startIdx]))
+                delay(animScaled(1500))
+            } else {
+                _mapCommands.tryEmit(MapCommand.FollowTrack(stops[startIdx].point, 16.0f, tilt = 38f))
+                delay(animScaled(1000))
+            }
 
             for (idx in startIdx..stops.lastIndex) {
                 val stop = stops[idx]
@@ -833,14 +914,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             u * u * prev.lat + 2 * u * t * ctrlLat + t * t * stop.point.lat,
                             u * u * prev.lng + 2 * u * t * ctrlLng + t * t * stop.point.lng,
                         )
+                        val prevPt = drawnTrail.lastOrNull() ?: prev
                         drawnTrail.add(pt)
-                        _mapCommands.tryEmit(MapCommand.FollowTrack(pt, legZoom, tilt = 40f))
+                        if (cine) {
+                            val b = steerBearing(bearingOf(prevPt, pt))
+                            _mapCommands.tryEmit(MapCommand.FollowTrack(pt, legZoom + 0.5f, tilt = 52f, bearing = b))
+                        } else {
+                            _mapCommands.tryEmit(MapCommand.FollowTrack(pt, legZoom, tilt = 40f))
+                        }
                         // Per-frame updates go to the dedicated trail/mover flows only (no full StoryUiState copy,
                         // no copy of the whole trail): the map collects them without recomposing the screen.
                         _trail.value = TrailView(drawnTrail, drawnTrail.size)
                         if (step % 3 == 0) walkTick++
                         _mover.value = MoverState(pt, null, facingRight, 0f, 0.5f, walkTick)
-                        delay(34)
+                        delay(animScaled(34))
                     }
                 }
 
@@ -853,6 +940,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _trail.value = TrailView(drawnTrail, drawnTrail.size)
                 _mover.value = MoverState(stop.point, tm, _mover.value?.facingRight ?: true, 0f, 0.5f, walkTick)
+                if (cine && idx > startIdx) _stopPops.tryEmit(StopPop(idx, stop))
 
                 if (tm != null && dest != null) {
                     val distM = stop.point.distanceTo(dest)
@@ -878,15 +966,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val dLat = 2 * u * (ctrlLat - stop.point.lat) + 2 * t * (dest.lat - ctrlLat)
                         val dLng = 2 * u * (ctrlLng - stop.point.lng) + 2 * t * (dest.lng - ctrlLng)
                         val angle = atan2(-dLat, dLng).toFloat()
-                        _mapCommands.tryEmit(MapCommand.FollowTrack(pt, transitZoom, tilt = 32f))
+                        if (cine) {
+                            val b = steerBearing(bearingOf(drawnTrail[drawnTrail.size - 2], pt), 0.05f)
+                            _mapCommands.tryEmit(MapCommand.FollowTrack(pt, transitZoom, tilt = 45f, bearing = b))
+                        } else {
+                            _mapCommands.tryEmit(MapCommand.FollowTrack(pt, transitZoom, tilt = 32f))
+                        }
                         _trail.value = TrailView(drawnTrail, drawnTrail.size)
                         _mover.value = MoverState(pt, tm, true, angle, eased, walkTick)
-                        delay(36)
+                        delay(animScaled(36))
                     }
-                    delay(950)
+                    delay(animScaled(950))
+                } else if (cine) {
+                    // Arrival beat: slow orbit around the shop while its card pops.
+                    _mapCommands.tryEmit(MapCommand.Cinematic(stop.point, 17.2f, 58f, camBearing + 28f, animScaled(1100))) 
+                    camBearing = (camBearing + 28f) % 360f
+                    delay(animScaled(1250))
                 } else {
                     _mapCommands.tryEmit(MapCommand.FollowTrack(stop.point, 16.0f, tilt = 36f))
-                    delay(1150)
+                    delay(animScaled(1150))
                 }
             }
 
@@ -894,7 +992,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (allPts.isNotEmpty()) {
                 _mapCommands.tryEmit(MapCommand.ResetTilt)
                 _mapCommands.tryEmit(MapCommand.FitBounds(allPts))
-                delay(1100)
+                delay(animScaled(1100))
             }
 
             _story.update { st ->
@@ -906,6 +1004,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             _trail.value = drawnTrail.toList().ifEmpty { stops.map { it.point } }
             _mover.value = null
+            if (cine) _story.value.report?.let { _posterMorph.tryEmit(it) }
         }
     }
 

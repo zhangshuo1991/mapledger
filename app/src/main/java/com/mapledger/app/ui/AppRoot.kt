@@ -22,6 +22,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.mapledger.app.ui.motion.mapLens
+import com.mapledger.app.ui.motion.WeatherAmbience
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +32,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -61,6 +67,7 @@ import com.mapledger.app.ui.components.LocalHazeState
 import com.mapledger.app.ui.components.OnlineChannelPickerDialog
 import com.mapledger.app.ui.components.TransitTicketDialog
 import com.mapledger.app.ui.components.formatMoney
+import com.mapledger.app.data.fullTitle
 import com.mapledger.app.ui.components.glassSurface
 import com.mapledger.app.ui.screens.*
 import com.mapledger.app.ui.theme.LocalPalette
@@ -79,6 +86,26 @@ fun AppRoot(
     vm: MainViewModel = viewModel(),
     initialQuickAction: String? = null,
     onConsumeQuickAction: () -> Unit = {},
+) {
+    val motionSettings by vm.settings.collectAsStateWithLifecycle()
+    val reduced = com.mapledger.app.ui.motion.rememberSystemReducedMotion()
+    val policy = com.mapledger.app.ui.motion.MotionPolicy(
+        effectsEnabled = motionSettings.effectsEnabled,
+        systemReduced = reduced,
+        hapticsEnabled = motionSettings.hapticsEnabled,
+    )
+    CompositionLocalProvider(com.mapledger.app.ui.motion.LocalMotion provides policy) {
+        com.mapledger.app.ui.motion.ProvideTilt(enabled = policy.blur) {
+            AppRootContent(vm, initialQuickAction, onConsumeQuickAction)
+        }
+    }
+}
+
+@Composable
+private fun AppRootContent(
+    vm: MainViewModel,
+    initialQuickAction: String?,
+    onConsumeQuickAction: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -222,8 +249,91 @@ fun AppRoot(
         }
     }
 
+    val motion = com.mapledger.app.ui.motion.LocalMotion.current
+    val motionNow by rememberUpdatedState(motion)
+    val lens = remember { com.mapledger.app.ui.motion.MapLensState() }
+    var ceremony by remember { mutableStateOf<SavedEvent?>(null) }
+    var heldTotal by remember { mutableStateOf<Long?>(null) }
+    var settledTotal by remember { mutableLongStateOf(monthTotal) }
+    LaunchedEffect(monthTotal, heldTotal) { if (heldTotal == null) settledTotal = monthTotal }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var morph by remember { mutableStateOf<com.mapledger.app.ui.motion.LiquidMorphSpec?>(null) }
+    val morphOrigins = remember { HashMap<String, Pair<Offset, Int>>() }
+    var pinDetail by remember { mutableStateOf<String?>(null) }
+    fun openDetailFromPin(placeId: String) {
+        val s = allSummaries.firstOrNull { it.placeId == placeId }
+        val origin = s?.let { controller?.screenPoint(GeoPoint(it.lat, it.lng)) }
+        if (!motionNow.fx || s == null || origin == null || morph != null) { detailId = placeId; return }
+        val color = Category.of(s.category).color
+        morphOrigins[placeId] = origin to color.toArgb()
+        controller?.setPinHidden(placeId, true)
+        morph = com.mapledger.app.ui.motion.LiquidMorphSpec(placeId, origin, color, opening = true)
+    }
+    var report3d by remember { mutableStateOf<com.mapledger.app.ui.motion.Report3DData?>(null) }
+    var building3d by remember { mutableStateOf(false) }
+    fun open3D() {
+        if (building3d) return
+        building3d = true
+        scope.launch {
+            val sym = CurrencyCatalog.symbolFor(settings.primaryCurrency)
+            val places = summaries.filter { it.hasCoord && !it.isOnline }
+            val onlineCents = summaries.filter { it.isOnline }.sumOf { it.totalCents }
+            var bmp: android.graphics.Bitmap? = null
+            val bars = ArrayList<com.mapledger.app.ui.motion.Bar3D>()
+            val ctl = controller
+            val w = rootSize.width.toFloat().coerceAtLeast(1f)
+            val h = rootSize.height.toFloat().coerceAtLeast(1f)
+            if (places.isNotEmpty() && ctl != null) {
+                suppressIdle = true
+                ctl.resetTilt(0)
+                ctl.fitBounds(places.map { GeoPoint(it.lat, it.lng) }, paddingPx = 180, durationMs = 250)
+                delay(1300)
+                bmp = kotlinx.coroutines.withTimeoutOrNull(2500) {
+                    kotlinx.coroutines.suspendCancellableCoroutine { cont -> ctl.snapshot { b -> if (cont.isActive) cont.resume(b) { } } }
+                }
+                places.forEach { pl ->
+                    val sp = ctl.screenPoint(GeoPoint(pl.lat, pl.lng)) ?: return@forEach
+                    bars.add(
+                        com.mapledger.app.ui.motion.Bar3D(
+                            pl.placeId, pl.placeName, Category.of(pl.category).color, pl.totalCents, pl.visits,
+                            (sp.x / w).coerceIn(0.03f, 0.97f), (sp.y / h).coerceIn(0.03f, 0.97f),
+                        )
+                    )
+                }
+            }
+            val aspect = bmp?.let { it.height.toFloat() / it.width } ?: (h / w)
+            report3d = com.mapledger.app.ui.motion.Report3DData(
+                title = dateFilter.fullTitle(settings.billingStartDay) + " · 3D 足迹月报",
+                totalText = sym + formatMoney(monthTotal),
+                bars = bars,
+                ground = bmp,
+                aspect = aspect,
+                onlineText = if (onlineCents > 0) "线上 $sym${formatMoney(onlineCents, true)}" else null,
+            )
+            building3d = false
+        }
+    }
+    fun closeDetail() {
+        val id = detailId
+        val o = id?.let { morphOrigins[it] }
+        val fromPin = id != null && id == pinDetail && !showLedger && !showSettings
+        pinDetail = null
+        if (!motionNow.fx || id == null || o == null || morph != null || !fromPin) { detailId = null; return }
+        // Re-project in case the camera moved while the detail was open.
+        val s = allSummaries.firstOrNull { it.placeId == id }
+        val origin = s?.let { controller?.screenPoint(GeoPoint(it.lat, it.lng)) } ?: o.first
+        controller?.setPinHidden(id, true)
+        morph = com.mapledger.app.ui.motion.LiquidMorphSpec(id, origin, androidx.compose.ui.graphics.Color(o.second), opening = false)
+    }
+
     LaunchedEffect(Unit) {
         vm.saved.collect { ev ->
+            if (motionNow.fx) {
+                // The physical save ceremony replaces the toast + native bounce.
+                heldTotal = settledTotal
+                ceremony = ev
+                return@collect
+            }
             toast = ev
             if (!ev.isOnline) {
                 delay(260)
@@ -235,6 +345,20 @@ fun AppRoot(
             if (toast == ev) toast = null
         }
     }
+
+    LaunchedEffect(motion.fx) { vm.cinematic = motion.fx }
+    val weatherNow by vm.weather.collectAsStateWithLifecycle()
+    val weatherPreview by vm.weatherPreview.collectAsStateWithLifecycle()
+    LaunchedEffect(motion.fx, settings.weatherAmbience, located) {
+        if (!motion.fx || !settings.weatherAmbience) return@LaunchedEffect
+        while (true) {
+            vm.refreshWeather(center)
+            delay(30 * 60_000L)
+        }
+    }
+    var posterReport by remember { mutableStateOf<com.mapledger.app.data.FootprintReport?>(null) }
+    LaunchedEffect(Unit) { vm.posterMorph.collect { if (motionNow.fx) posterReport = it } }
+    LaunchedEffect(story.active) { if (!story.active) posterReport = null }
 
     LaunchedEffect(Unit) {
         vm.mapCommands.collect { cmd ->
@@ -249,7 +373,11 @@ fun AppRoot(
                 }
                 is MapCommand.FollowTrack -> {
                     suppressIdle = true
-                    controller?.followTrack(cmd.point, cmd.zoom, cmd.tilt)
+                    controller?.followTrack(cmd.point, cmd.zoom, cmd.tilt, cmd.bearing)
+                }
+                is MapCommand.Cinematic -> {
+                    suppressIdle = true
+                    controller?.cinematicFly(cmd.point, cmd.zoom, cmd.tilt, cmd.bearing, cmd.durationMs)
                 }
                 MapCommand.ResetTilt -> {
                     suppressIdle = true
@@ -364,7 +492,7 @@ fun AppRoot(
                         return
                     }
                 }
-                detailId = placeId
+                openDetailFromPin(placeId)
             }
             override fun onPoiClick(poiId: String, name: String, point: GeoPoint) {
                 scope.launch { openAmount(vm.placeById(poiId, name, point)) }
@@ -388,9 +516,9 @@ fun AppRoot(
 
     val mapHazeState = remember { HazeState() }
 
-    Box(Modifier.fillMaxSize().background(palette.bg)) {
+    Box(Modifier.fillMaxSize().background(palette.bg).onSizeChanged { rootSize = it }) {
         // Map layer acts as the Haze source for floating glass overlays.
-        Box(Modifier.fillMaxSize().hazeSource(mapHazeState)) {
+        Box(Modifier.fillMaxSize().hazeSource(mapHazeState).mapLens(lens, motion.shaders)) {
             mapProvider.Map(
                 modifier = Modifier.fillMaxSize(),
                 initial = center,
@@ -412,6 +540,28 @@ fun AppRoot(
 
         var homeWorld by remember { mutableStateOf(HomeWorld.MAP) }
 
+        // Weather ambience easter egg (live Open-Meteo weather or the hidden preview).
+        val ambienceKind = when (weatherPreview) {
+            com.mapledger.app.data.WeatherPreview.OFF -> com.mapledger.app.data.WeatherKind.CLEAR
+            com.mapledger.app.data.WeatherPreview.RAIN -> com.mapledger.app.data.WeatherKind.RAIN
+            com.mapledger.app.data.WeatherPreview.FOG -> com.mapledger.app.data.WeatherKind.FOG
+            com.mapledger.app.data.WeatherPreview.SNOW -> com.mapledger.app.data.WeatherKind.SNOW
+            com.mapledger.app.data.WeatherPreview.LIVE ->
+                if (settings.weatherAmbience) weatherNow?.kind ?: com.mapledger.app.data.WeatherKind.CLEAR
+                else com.mapledger.app.data.WeatherKind.CLEAR
+        }
+        val ambienceIntensity = if (weatherPreview == com.mapledger.app.data.WeatherPreview.LIVE) weatherNow?.intensity ?: 0.6f else 0.9f
+        if (motion.fx && homeWorld == HomeWorld.MAP && !story.active) {
+            WeatherAmbience(
+                kind = ambienceKind,
+                intensity = ambienceIntensity,
+                paused = cameraMoving,
+                lens = if (motion.shaders) lens else null,
+            )
+        } else {
+            DisposableEffect(Unit) { lens.setDrops(FloatArray(0), 0); onDispose { } }
+        }
+
         AnimatedVisibility(
             visible = homeWorld == HomeWorld.ONLINE && !story.active,
             enter = fadeIn(tween(220)),
@@ -430,7 +580,7 @@ fun AppRoot(
                 nearby = nearby,
                 searchState = searchState,
                 periodLabel = dateFilter.label(settings.billingStartDay),
-                monthTotalCents = monthTotal,
+                monthTotalCents = heldTotal ?: monthTotal,
                 monthlyBudgetCents = settings.monthlyBudgetCents,
                 primaryCurrency = settings.primaryCurrency,
                 cameraMoving = cameraMoving,
@@ -492,6 +642,28 @@ fun AppRoot(
                 onPinAnchor = { x, y -> pinAnchor = x to y },
             )
 
+            if (motion.fx) {
+                val density = LocalDensity.current
+                com.mapledger.app.ui.motion.SaveCeremonyOverlay(
+                    event = ceremony,
+                    currencySymbol = CurrencyCatalog.symbolFor(settings.primaryCurrency),
+                    project = { pt -> controller?.screenPoint(pt) },
+                    ledgerTarget = Offset(rootSize.width / 2f, rootSize.height - with(density) { 218.dp.toPx() }),
+                    lens = lens,
+                    onPinHidden = { id, hidden -> controller?.setPinHidden(id, hidden) },
+                    onLanded = { heldTotal = null },
+                    onFinished = { ev -> if (ceremony == ev) ceremony = null },
+                )
+            }
+
+            if (motion.fx) com.mapledger.app.ui.motion.CinematicReplayLayer(
+                active = story.active && story.replay?.playing == true,
+                pops = vm.stopPops,
+                mover = vm.storyMover,
+                currencySymbol = CurrencyCatalog.symbolFor(settings.primaryCurrency),
+                project = { controller?.screenPoint(it) },
+            )
+
             AnimatedVisibility(
                 visible = story.active,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -510,6 +682,7 @@ fun AppRoot(
                     onFitRoute = { vm.fitStoryRoute() },
                     onOpenPlace = { vm.openPlaceFromStory(it) },
                     onSharePoster = { vm.shareStoryPoster(ctx) },
+                    onOpen3D = { open3D() },
                     onCycleWalker = { vm.cycleWalkerAvatar() },
                     onClose = { vm.closeStory() },
                 )
@@ -537,6 +710,7 @@ fun AppRoot(
                 onDelete = { vm.delete(it); deleted = it },
                 onManageInstallment = { managingInstallment = it },
                 undoGeneration = undoGen,
+                onOpen3D = { open3D() },
             )
         }
 
@@ -568,6 +742,17 @@ fun AppRoot(
                 expenseCount = allExpenses.size,
                 fxLastUpdatedMillis = latestFxMillis,
                 onUpdateSettings = { vm.updateSettings(it) },
+                weatherPreview = weatherPreview,
+                weatherStatus = weatherNow?.let { w ->
+                    val k = when (w.kind) {
+                        com.mapledger.app.data.WeatherKind.RAIN -> "雨"
+                        com.mapledger.app.data.WeatherKind.FOG -> "雾"
+                        com.mapledger.app.data.WeatherKind.SNOW -> "雪"
+                        com.mapledger.app.data.WeatherKind.CLEAR -> "无雨雪雾"
+                    }
+                    "当前：$k" + (w.tempC?.let { " ${it.toInt()}°C" } ?: "")
+                },
+                onWeatherPreview = { vm.setWeatherPreview(it) },
                 onRefreshFx = {
                     vm.refreshFxRates { ok ->
                         latestFxMillis = vm.fxStore.lastUpdatedMillis()
@@ -592,10 +777,19 @@ fun AppRoot(
 
         var lastDetail by remember { mutableStateOf<String?>(null) }
         if (detailId != null) lastDetail = detailId
+        com.mapledger.app.ui.motion.Report3DScreen(
+            data = report3d,
+            animate = motion.fx,
+            currencySymbol = CurrencyCatalog.symbolFor(settings.primaryCurrency),
+            onOpenPlace = { detailId = it },
+            onClose = { report3d = null },
+        )
+
+        val morphing = morph != null
         AnimatedVisibility(
             detailId != null,
-            enter = slideInHorizontally(slideSpec) { it } + fadeIn(tween(120)),
-            exit = slideOutHorizontally(slideSpec) { it } + fadeOut(tween(200, delayMillis = 80)),
+            enter = if (morphing) fadeIn(tween(90)) else slideInHorizontally(slideSpec) { it } + fadeIn(tween(120)),
+            exit = if (morphing) fadeOut(tween(60)) else slideOutHorizontally(slideSpec) { it } + fadeOut(tween(200, delayMillis = 80)),
         ) {
             val id = lastDetail
             val summary = allSummaries.firstOrNull { it.placeId == id }
@@ -603,7 +797,7 @@ fun AppRoot(
             PlaceDetailScreen(
                 summary = summary, visits = visits,
                 primaryCurrency = settings.primaryCurrency,
-                onBack = { detailId = null },
+                onBack = { closeDetail() },
                 onRecord = {
                     summary?.let {
                         val place = Place(
@@ -627,6 +821,27 @@ fun AppRoot(
                 onEditExpense = { editingExpense = it },
             )
         }
+
+        if (motion.fx) com.mapledger.app.ui.motion.PosterMorphOverlay(
+            report = posterReport,
+            project = { controller?.screenPoint(it) },
+            currencySymbol = CurrencyCatalog.symbolFor(settings.primaryCurrency),
+            onShare = { vm.shareStoryPoster(ctx) },
+            onClose = { posterReport = null },
+        )
+
+        com.mapledger.app.ui.motion.LiquidMorphOverlay(
+            spec = morph,
+            targetColor = palette.bg,
+            onCovered = { sp ->
+                detailId = if (sp.opening) sp.placeId else null
+                pinDetail = if (sp.opening) sp.placeId else null
+            },
+            onDone = { sp ->
+                controller?.setPinHidden(sp.placeId, false)
+                if (morph?.nonce == sp.nonce) morph = null
+            },
+        )
 
         CompositionLocalProvider(LocalHazeState provides mapHazeState) {
             if (showOnlinePicker) {
@@ -754,13 +969,14 @@ fun AppRoot(
         }
     }
 
-    BackHandler(amountPlace != null || editingExpense != null || showOnlinePicker || showTransitPicker || detailId != null || showSettings || showLedger || story.active) {
+    BackHandler(amountPlace != null || editingExpense != null || showOnlinePicker || showTransitPicker || detailId != null || report3d != null || showSettings || showLedger || story.active) {
         when {
             editingExpense != null -> editingExpense = null
             amountPlace != null -> amountPlace = null
             showOnlinePicker -> showOnlinePicker = false
             showTransitPicker -> showTransitPicker = false
-            detailId != null -> detailId = null
+            detailId != null -> closeDetail()
+            report3d != null -> report3d = null
             showSettings -> showSettings = false
             showLedger -> showLedger = false
             story.active -> vm.closeStory()
