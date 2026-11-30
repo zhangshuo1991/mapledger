@@ -63,7 +63,7 @@ fun PrivacyScreen(onAgree: () -> Unit, onDecline: () -> Unit) {
                 ) {
                     Point(Icons.Rounded.MyLocation, "位置信息", "用于定位你所在的位置并查找附近店铺。仅在使用应用时获取。")
                     Point(Icons.Rounded.PhoneAndroid, "本地存储", "每一笔账与手账备注默认只保存在这台手机上。")
-                    Point(Icons.Rounded.AutoAwesome, "可选 AI Agent (A2UI)", "仅当你在设置中主动配置并开启独立 Agent 服务时，才会向你指定的地址发送手账上下文。")
+                    Point(Icons.Rounded.CurrencyExchange, "汇率联网", "为换算外币，应用会从 open.er-api.com 获取公开汇率（约每 12 小时一次，可在设置中手动刷新）。请求不包含你的账单、位置或任何个人信息。")
                     Point(Icons.Rounded.Map, "高德地图 SDK", "地图、定位和地点搜索由高德开放平台提供，SDK 会按其隐私政策收集必要的设备与位置信息。")
                 }
 

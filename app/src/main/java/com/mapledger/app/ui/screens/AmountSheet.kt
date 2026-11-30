@@ -98,7 +98,7 @@ private fun formatEditableAmount(cents: Long, zeroDecimals: Boolean): String {
         val dec = (cents % 100L).toInt()
         if (dec == 0) whole.toString()
         else if (dec % 10 == 0) "$whole.${dec / 10}"
-        else "$whole.%02d".format(dec)
+        else String.format(Locale.US, "$whole.%02d", dec)
     }
 }
 

@@ -649,10 +649,14 @@ private fun SwipeRow(
     val view = LocalView.current
     val haptics = LocalHapticsEnabled.current
     var fired by remember(e.id) { mutableStateOf(false) }
+    // The dismiss state is remembered across recompositions, so read the latest callback
+    // (and thus the latest Expense) instead of the one captured at first composition;
+    // otherwise undo could restore a stale copy after an installment edit.
+    val latestOnDelete by rememberUpdatedState(onDelete)
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = {
             if (it == SwipeToDismissBoxValue.EndToStart) {
-                if (!fired) { fired = true; view.hapticConfirm(haptics); onDelete() }
+                if (!fired) { fired = true; view.hapticConfirm(haptics); latestOnDelete() }
                 true
             } else false
         },

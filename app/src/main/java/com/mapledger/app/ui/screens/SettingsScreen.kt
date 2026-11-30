@@ -286,9 +286,9 @@ fun SettingsScreen(
                             }
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("100% 本地离线引擎", style = Type.bodyStrong, color = p.text)
+                                Text("账本 100% 本地存储", style = Type.bodyStrong, color = p.text)
                                 Text(
-                                    "所有消费足迹、金额与备注仅保存在你的设备中，不联网、不调用云端 AI，点开即刻 0ms 呈现漫游剧场。",
+                                    "所有消费足迹、金额与备注仅保存在你的设备中，不上传、不调用云端 AI；只有地图与地点搜索（高德）和汇率刷新会联网，且不发送账单内容。",
                                     style = Type.caption,
                                     color = p.text2,
                                 )
