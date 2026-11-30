@@ -51,8 +51,11 @@ struct MapSearchService {
     func searchNationwide(_ query: String, anchor: GeoCoord) async throws -> [PlaceItem] {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
+        // Wide region centred on the user, so travellers outside China get
+        // nearby hubs instead of results biased to a fixed China-wide box.
+        let centerLat = min(max(anchor.lat, -70.0), 70.0)
         request.region = MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: 34.5, longitude: 108.5),
+            center: CLLocationCoordinate2D(latitude: centerLat, longitude: anchor.lng),
             span: MKCoordinateSpan(latitudeDelta: 36.0, longitudeDelta: 48.0)
         )
         let response = try await MKLocalSearch(request: request).start()
@@ -60,7 +63,9 @@ struct MapSearchService {
     }
 
     func describe(coord: GeoCoord) async -> PlaceItem {
-        let location = CLLocation(latitude: coord.lat, longitude: coord.lng)
+        // `coord` is map-native (GCJ-02 in mainland China); CLGeocoder expects WGS-84.
+        let wgs = CoordinateSystem.wgs84(fromMapNative: coord)
+        let location = CLLocation(latitude: wgs.lat, longitude: wgs.lng)
         let fallbackName = String(format: "%.5f, %.5f", coord.lat, coord.lng)
         let id = String(format: "pin:%.5f,%.5f", coord.lat, coord.lng)
 

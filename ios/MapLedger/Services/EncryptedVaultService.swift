@@ -71,12 +71,14 @@ struct EncryptedVaultEnvelope: Codable {
 
 enum VaultError: LocalizedError {
     case emptyPassphrase
+    case weakPassphrase
     case invalidEnvelope
     case decryptionFailed
 
     var errorDescription: String? {
         switch self {
-        case .emptyPassphrase: return "请先设置 4 位以上加密同步口令"
+        case .emptyPassphrase: return "请先输入加密同步口令"
+        case .weakPassphrase: return "加密同步口令至少 \(EncryptedVaultService.minSealPassphraseLength) 位"
         case .invalidEnvelope: return "文件格式无效或已损坏"
         case .decryptionFailed: return "解密失败，请检查同步口令是否正确"
         }
@@ -86,7 +88,14 @@ enum VaultError: LocalizedError {
 enum EncryptedVaultService {
     private static let keychainService = "com.mapledger.ios.vault"
     private static let keychainAccount = "sync_passphrase"
-    private static let pbkdfIterations = 120_000
+    /// New snapshots: PBKDF2-HMAC-SHA256 with 600k iterations (OWASP 2023 guidance).
+    static let pbkdfIterations = 600_000
+    /// Iteration counts accepted from an imported file; anything outside is rejected
+    /// so a crafted file cannot force a trivially weak KDF or hang the device.
+    static let acceptedIterations = 10_000...2_000_000
+    /// New snapshots need >= 8 characters; old 4-7 character backups can still be opened.
+    static let minSealPassphraseLength = 8
+    static let minOpenPassphraseLength = 4
 
     static func savePassphrase(_ passphrase: String) {
         let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,7 +142,8 @@ enum EncryptedVaultService {
 
     static func seal(snapshot: VaultSnapshot, passphrase: String) throws -> Data {
         let pwd = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard pwd.count >= 4 else { throw VaultError.emptyPassphrase }
+        guard !pwd.isEmpty else { throw VaultError.emptyPassphrase }
+        guard pwd.count >= minSealPassphraseLength else { throw VaultError.weakPassphrase }
 
         let salt = randomBytes(count: 16)
         let key = try deriveKey(passphrase: pwd, salt: salt, iterations: pbkdfIterations)
@@ -158,19 +168,20 @@ enum EncryptedVaultService {
 
     static func open(data: Data, passphrase: String) throws -> VaultSnapshot {
         let pwd = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard pwd.count >= 4 else { throw VaultError.emptyPassphrase }
+        guard pwd.count >= minOpenPassphraseLength else { throw VaultError.emptyPassphrase }
         guard let envelope = try? JSONDecoder().decode(EncryptedVaultEnvelope.self, from: data),
               envelope.app == "MapLedger",
               let salt = Data(base64Encoded: envelope.saltB64),
               let nonceData = Data(base64Encoded: envelope.nonceB64),
               let ciphertext = Data(base64Encoded: envelope.ciphertextB64),
               let tag = Data(base64Encoded: envelope.tagB64),
-              let nonce = try? AES.GCM.Nonce(data: nonceData)
+              let nonce = try? AES.GCM.Nonce(data: nonceData),
+              acceptedIterations.contains(envelope.iterations)
         else {
             throw VaultError.invalidEnvelope
         }
 
-        let key = try deriveKey(passphrase: pwd, salt: salt, iterations: max(10_000, envelope.iterations))
+        let key = try deriveKey(passphrase: pwd, salt: salt, iterations: envelope.iterations)
         let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
         do {
             let plain = try AES.GCM.open(box, using: key)
