@@ -1,5 +1,7 @@
 package com.mapledger.app.ui.components
 
+import java.util.Locale
+
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -176,7 +178,7 @@ fun EditorialMoneyText(
         )
         if (!zeroDecimals) {
             Text(
-                ".%02d".format(decNum),
+                String.format(Locale.US, ".%02d", decNum),
                 style = decStyle,
                 color = color.copy(alpha = 0.56f),
                 maxLines = 1,

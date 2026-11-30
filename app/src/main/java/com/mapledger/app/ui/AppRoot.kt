@@ -32,6 +32,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mapledger.app.MainActivity
@@ -79,6 +82,13 @@ fun AppRoot(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Foreground return: roll "本月" into a new billing month if the app stayed open across midnight, refresh widgets.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) vm.onAppResumed() }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     val palette = LocalPalette.current
 
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -152,11 +162,11 @@ fun AppRoot(
                 showOnlinePicker = false
                 showTransitPicker = false
                 val pt = myLocation ?: center
-                pinBusy = true
-                val place = vm.describe(pt)
-                pinBusy = false
-                amountPlace = place
+                // Consume first so a cancelled/recreated effect can't replay the shortcut.
                 onConsumeQuickAction()
+                pinBusy = true
+                val place = try { vm.describe(pt) } finally { pinBusy = false }
+                amountPlace = place
             }
             MainActivity.ACTION_QUICK_ONLINE -> {
                 showLedger = false
@@ -197,21 +207,17 @@ fun AppRoot(
 
     val exportCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri?.let {
-            runCatching {
-                ctx.contentResolver.openOutputStream(it)?.use { os -> os.write(vm.exportCsv().toByteArray(Charsets.UTF_8)) }
-                Toast.makeText(ctx, "已导出 CSV 账单", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(ctx, "导出失败", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val ok = vm.writeExport(it, json = false)
+                Toast.makeText(ctx, if (ok) "已导出 CSV 账单" else "导出失败", Toast.LENGTH_SHORT).show()
             }
         }
     }
     val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let {
-            runCatching {
-                ctx.contentResolver.openOutputStream(it)?.use { os -> os.write(vm.exportJson().toByteArray(Charsets.UTF_8)) }
-                Toast.makeText(ctx, "已导出 JSON 账单", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(ctx, "导出失败", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val ok = vm.writeExport(it, json = true)
+                Toast.makeText(ctx, if (ok) "已导出 JSON 账单" else "导出失败", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -261,6 +267,8 @@ fun AppRoot(
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "image/png"
                         putExtra(Intent.EXTRA_STREAM, cmd.uri)
+                        // ClipData lets the system chooser read the poster for its preview.
+                        clipData = android.content.ClipData.newRawUri(null, cmd.uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     runCatching { ctx.startActivity(Intent.createChooser(intent, "分享全息消费人格海报")) }
@@ -391,14 +399,10 @@ fun AppRoot(
                 pureMode = settings.pureMapMode,
                 pins = pins,
                 transitArcs = transitArcs,
-                routePoints = if (story.active) story.animatedRoutePoints.ifEmpty { story.routePoints } else emptyList(),
-                movingPoint = if (story.active) story.movingPoint else null,
+                routePoints = if (story.active) story.routePoints else emptyList(),
+                routeFlow = vm.storyTrail,
+                moverFlow = vm.storyMover,
                 walkerAvatar = settings.walkerAvatar,
-                movingTransitMode = story.movingTransitMode,
-                movingWalkPhase = story.walkTick % 4,
-                movingFacingRight = story.movingFacingRight,
-                movingAngleRad = story.movingAngleRad,
-                movingAltitudeProgress = story.movingAltitudeProgress,
                 routeColor = palette.accent.toArgb(),
                 myLocation = myLocation,
                 events = events,
@@ -449,8 +453,7 @@ fun AppRoot(
                 onPinHere = {
                     if (!pinBusy) scope.launch {
                         pinBusy = true
-                        val place = vm.describe(center)
-                        pinBusy = false
+                        val place = try { vm.describe(center) } finally { pinBusy = false }
                         amountPlace = place
                     }
                 },

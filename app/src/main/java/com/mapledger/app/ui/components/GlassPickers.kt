@@ -1,5 +1,7 @@
 package com.mapledger.app.ui.components
 
+import java.util.Locale
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -151,7 +153,7 @@ fun GlassDateTimePickerDialog(
                 Text("选择消费时间", style = Type.caption, color = p.text3)
                 Text(
                     text = String.format(
-                        "%d年%d月%d日  %02d:%02d:%02d",
+                        Locale.US, "%d年%d月%d日  %02d:%02d:%02d",
                         selYear,
                         selMonth + 1,
                         selDay,
@@ -782,7 +784,7 @@ private fun WheelNumberPicker(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = String.format("%02d %s", idx, unit),
+                        text = String.format(Locale.US, "%02d %s", idx, unit),
                         style = (if (active) Type.bodyStrong else Type.caption).copy(fontFeatureSettings = "tnum"),
                         color = if (active) p.text else p.text3,
                         maxLines = 1,

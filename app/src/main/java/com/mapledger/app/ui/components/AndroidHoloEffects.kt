@@ -300,8 +300,11 @@ fun renderPersonaPosterPng(context: Context, report: FootprintReport, walkerAvat
 
     return runCatching {
         val dir = File(context.cacheDir, "posters").apply { mkdirs() }
+        // Keep the share cache small: drop posters older than an hour.
+        val cutoff = System.currentTimeMillis() - 3_600_000L
+        dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
         val file = File(dir, "mapledger_persona_${System.currentTimeMillis()}.png")
         FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrNull()
+    }.getOrNull().also { bmp.recycle() }
 }
