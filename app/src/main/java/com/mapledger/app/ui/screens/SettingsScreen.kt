@@ -1,6 +1,7 @@
 package com.mapledger.app.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -58,9 +59,14 @@ fun SettingsScreen(
     onClearOverrides: () -> Unit,
     onClearAllExpenses: () -> Unit,
     onBack: () -> Unit,
+    weatherPreview: com.mapledger.app.data.WeatherPreview = com.mapledger.app.data.WeatherPreview.LIVE,
+    weatherStatus: String? = null,
+    onWeatherPreview: (com.mapledger.app.data.WeatherPreview) -> Unit = {},
 ) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
+    var versionTaps by remember { mutableStateOf(0) }
+    var showWeatherLab by remember { mutableStateOf(weatherPreview != com.mapledger.app.data.WeatherPreview.LIVE) }
     val view = LocalView.current
     val haptics = LocalHapticsEnabled.current
 
@@ -122,6 +128,41 @@ fun SettingsScreen(
                             checked = settings.glassBlurEnabled,
                             onCheckedChange = { b -> view.hapticTick(haptics); onUpdateSettings { it.copy(glassBlurEnabled = b) } },
                         )
+                        Spacer(Modifier.height(4.dp))
+                        GlassSwitchRow(
+                            title = "电影级动效",
+                            subtitle = "落针涟漪、小票折叠入账、液态转场、电影回放、倾斜光泽；系统「移除动画」时自动关闭",
+                            checked = settings.effectsEnabled,
+                            onCheckedChange = { b -> view.hapticTick(haptics); onUpdateSettings { it.copy(effectsEnabled = b) } },
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        GlassSwitchRow(
+                            title = "天气氛围（彩蛋）",
+                            subtitle = (weatherStatus?.let { "$it · " } ?: "") + "下雨、起雾、大雪时地图上会有对应效果，可「擦一擦」；需开启电影级动效",
+                            checked = settings.weatherAmbience,
+                            onCheckedChange = { b -> view.hapticTick(haptics); onUpdateSettings { it.copy(weatherAmbience = b) } },
+                        )
+                        if (showWeatherLab) {
+                            Spacer(Modifier.height(8.dp))
+                            SettingLabel("天气预览（隐藏彩蛋）")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                com.mapledger.app.data.WeatherPreview.entries.forEach { wp ->
+                                    val sel = wp == weatherPreview
+                                    Text(
+                                        wp.label,
+                                        style = Type.caption.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (sel) p.onAccent else p.text2,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (sel) p.accent else p.accent.copy(alpha = 0.10f))
+                                            .clickable { view.hapticTick(haptics); onWeatherPreview(wp) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -288,7 +329,7 @@ fun SettingsScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("账本 100% 本地存储", style = Type.bodyStrong, color = p.text)
                                 Text(
-                                    "所有消费足迹、金额与备注仅保存在你的设备中，不上传、不调用云端 AI；只有地图与地点搜索（高德）和汇率刷新会联网，且不发送账单内容。",
+                                    "所有消费足迹、金额与备注仅保存在你的设备中，不上传、不调用云端 AI；只有地图与地点搜索（高德）、汇率刷新和天气彩蛋（open-meteo，仅约 10 公里精度的大致位置）会联网，且不发送账单内容。",
                                     style = Type.caption,
                                     color = p.text2,
                                 )
@@ -343,7 +384,20 @@ fun SettingsScreen(
                             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lbs.amap.com/pages/privacy/"))) }
                         }
                         DividerHairline()
-                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {
+                                    versionTaps++
+                                    if (versionTaps >= 7 && !showWeatherLab) {
+                                        showWeatherLab = true
+                                        view.hapticTick(haptics)
+                                        Toast.makeText(ctx, "已解锁天气预览彩蛋（外观分区）", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text("MapLedger 版本", style = Type.caption, color = p.text2, maxLines = 1, softWrap = false)
                             Text("v${BuildConfig.VERSION_NAME}", style = Type.caption.copy(fontFeatureSettings = "tnum"), color = p.text2, maxLines = 1, softWrap = false)
                         }

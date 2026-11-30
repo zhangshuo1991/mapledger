@@ -48,6 +48,10 @@ data class AppSettings(
     val hapticsEnabled: Boolean = true,
     val primaryCurrency: String = "CNY",
     val secondaryCurrency: String = "",
+    /** Cinematic motion effects (replay camera, receipt, pin drop, liquid morph, tilt glass). */
+    val effectsEnabled: Boolean = true,
+    /** Easter egg: rain / fog / snow ambience from the real local weather (Open-Meteo). */
+    val weatherAmbience: Boolean = true,
 )
 
 /** SharedPreferences-backed repository exposing reactive [AppSettings]. */
@@ -91,6 +95,8 @@ class SettingsRepository private constructor(context: Context) {
             hapticsEnabled = prefs.getBoolean(K_HAPTICS, true),
             primaryCurrency = primary,
             secondaryCurrency = secondary,
+            effectsEnabled = prefs.getBoolean(K_EFFECTS, true),
+            weatherAmbience = prefs.getBoolean(K_WEATHER, true),
         )
     }
 
@@ -108,6 +114,8 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean(K_HAPTICS, s.hapticsEnabled)
             .putString(K_PRIMARY_CURRENCY, s.primaryCurrency)
             .putString(K_SECONDARY_CURRENCY, s.secondaryCurrency)
+            .putBoolean(K_EFFECTS, s.effectsEnabled)
+            .putBoolean(K_WEATHER, s.weatherAmbience)
             .apply()
     }
 
@@ -130,5 +138,7 @@ class SettingsRepository private constructor(context: Context) {
         private const val K_HAPTICS = "haptics"
         private const val K_PRIMARY_CURRENCY = "primary_currency"
         private const val K_SECONDARY_CURRENCY = "secondary_currency"
+        private const val K_EFFECTS = "motion_effects"
+        private const val K_WEATHER = "weather_ambience"
     }
 }

@@ -51,6 +51,16 @@ interface MapController {
     fun setTargetAnchor(xPx: Int, yPx: Int)
     /** Play a drop animation on the pin for [placeId] (after saving an expense). */
     fun bouncePin(placeId: String)
+    /** Screen position (px, in the map view) of [point], or null when the map can't project yet. */
+    fun screenPoint(point: GeoPoint): androidx.compose.ui.geometry.Offset? = null
+    /** Hide/show the native marker for [placeId] while a Compose effect stands in for it. */
+    fun setPinHidden(placeId: String, hidden: Boolean) {}
+    /** Animated cinematic camera move (tilt + bearing) via the SDK's animateCamera. */
+    fun cinematicFly(point: GeoPoint, zoom: Float, tilt: Float, bearing: Float, durationMs: Long) {}
+    /** Current camera bearing in degrees (0 = north up). */
+    fun bearing(): Float = 0f
+    /** Grab the currently rendered map as a bitmap (async; null when unsupported). */
+    fun snapshot(onResult: (android.graphics.Bitmap?) -> Unit) { onResult(null) }
 }
 
 interface MapEvents {
