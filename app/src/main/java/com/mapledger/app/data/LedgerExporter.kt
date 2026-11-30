@@ -12,7 +12,7 @@ object LedgerExporter {
 
     fun exportToCsv(expenses: List<Expense>): String {
         val sb = StringBuilder("\uFEFF")
-        sb.append("id,time,scene,placeId,placeName,placeType,category,currencyCode,originalAmount,fxRate,installment,amountYuan,amountCents,lat,lng,note,transitMode,tripCode,destPlaceName,destLat,destLng,hasCoord\n")
+        sb.append("id,time,scene,placeId,placeName,placeType,category,currencyCode,originalAmount,fxRate,installment,amountYuan,amountCents,lat,lng,note,transitMode,tripCode,destPlaceName,destLat,destLng,hasCoord,coordSystem\n")
         for (e in expenses) {
             val cat = Category.of(e.category).label
             val scene = when {
@@ -46,7 +46,8 @@ object LedgerExporter {
                 .append(csvCell(e.destPlaceName)).append(',')
                 .append(if (e.isTransit) e.destLat.toString() else "").append(',')
                 .append(if (e.isTransit) e.destLng.toString() else "").append(',')
-                .append(if (e.hasCoord) "1" else "0").append('\n')
+                .append(if (e.hasCoord) "1" else "0").append(',')
+                .append(if (e.isMapped || e.isTransit) CoordSystem.systemFor(e.lat, e.lng) else "").append('\n')
         }
         return sb.toString()
     }
@@ -90,19 +91,28 @@ object LedgerExporter {
                     put("destLat", e.destLat)
                     put("destLng", e.destLng)
                     put("note", e.note)
+                    if (e.isMapped || e.isTransit) put("coordSystem", CoordSystem.systemFor(e.lat, e.lng))
                 }
             )
         }
         return JSONObject().apply {
             put("app", "MapLedger")
             put("version", 5)
+            put("coordSystemNote", "GCJ-02 in mainland China, WGS-84 elsewhere (map-native)")
             put("count", expenses.size)
             put("expenses", arr)
         }.toString(2)
     }
 
-    private fun csvCell(v: String): String {
+    /**
+     * RFC-4180 quoting plus spreadsheet formula-injection protection: cells starting with = + - @ (or tab / CR) are
+     * prefixed with an apostrophe so Excel / Numbers / Sheets treat them as text.
+     */
+    internal fun csvCell(raw: String): String {
+        val v = if (raw.isNotEmpty() && raw[0] in FORMULA_LEAD) "'$raw" else raw
         val needsQuote = v.contains(',') || v.contains('"') || v.contains('\n') || v.contains('\r')
         return if (!needsQuote) v else "\"${v.replace("\"", "\"\"")}\""
     }
+
+    private val FORMULA_LEAD = charArrayOf('=', '+', '-', '@', '\t', '\r')
 }

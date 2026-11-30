@@ -17,19 +17,27 @@ interface LedgerDao {
     @Query("SELECT * FROM expenses WHERE placeId = :placeId ORDER BY createdAt DESC")
     fun expensesAt(placeId: String): Flow<List<Expense>>
 
+    // Name/type/category/coords come from the place's most recent record (deterministic), aggregates from all rows.
     @Query(
-        """SELECT placeId, placeName, placeType, category, lat, lng, COUNT(*) AS visits,
-           SUM(amountCents) AS totalCents, MAX(createdAt) AS lastAt, MAX(isOnline) AS isOnline,
-           MAX(CASE WHEN showOnMap = 1 THEN hasCoord ELSE 0 END) AS hasCoord
-           FROM expenses GROUP BY placeId"""
+        """SELECT e.placeId, e.placeName, e.placeType, e.category, e.lat, e.lng, a.visits, a.totalCents, a.lastAt,
+           a.isOnline, a.hasCoord
+           FROM (SELECT placeId, COUNT(*) AS visits, SUM(amountCents) AS totalCents, MAX(createdAt) AS lastAt,
+                 MAX(isOnline) AS isOnline, MAX(CASE WHEN showOnMap = 1 THEN hasCoord ELSE 0 END) AS hasCoord
+                 FROM expenses GROUP BY placeId) a
+           JOIN expenses e ON e.id = (SELECT x.id FROM expenses x WHERE x.placeId = a.placeId
+                                      ORDER BY x.createdAt DESC, x.id DESC LIMIT 1)"""
     )
     fun placeSummaries(): Flow<List<PlaceSummary>>
 
     @Query(
-        """SELECT placeId, placeName, placeType, category, lat, lng, COUNT(*) AS visits,
-           SUM(amountCents) AS totalCents, MAX(createdAt) AS lastAt, MAX(isOnline) AS isOnline,
-           MAX(CASE WHEN showOnMap = 1 THEN hasCoord ELSE 0 END) AS hasCoord
-           FROM expenses WHERE createdAt >= :from AND createdAt < :to GROUP BY placeId"""
+        """SELECT e.placeId, e.placeName, e.placeType, e.category, e.lat, e.lng, a.visits, a.totalCents, a.lastAt,
+           a.isOnline, a.hasCoord
+           FROM (SELECT placeId, COUNT(*) AS visits, SUM(amountCents) AS totalCents, MAX(createdAt) AS lastAt,
+                 MAX(isOnline) AS isOnline, MAX(CASE WHEN showOnMap = 1 THEN hasCoord ELSE 0 END) AS hasCoord
+                 FROM expenses WHERE createdAt >= :from AND createdAt < :to GROUP BY placeId) a
+           JOIN expenses e ON e.id = (SELECT x.id FROM expenses x WHERE x.placeId = a.placeId
+                                      AND x.createdAt >= :from AND x.createdAt < :to
+                                      ORDER BY x.createdAt DESC, x.id DESC LIMIT 1)"""
     )
     fun placeSummariesBetween(from: Long, to: Long): Flow<List<PlaceSummary>>
 
@@ -50,6 +58,12 @@ interface LedgerDao {
 
     @Update
     suspend fun updateExpense(e: Expense)
+
+    @Update
+    suspend fun updateAll(list: List<Expense>)
+
+    @Query("SELECT * FROM expenses")
+    suspend fun allExpensesOnce(): List<Expense>
 
     @Delete
     suspend fun delete(e: Expense)
