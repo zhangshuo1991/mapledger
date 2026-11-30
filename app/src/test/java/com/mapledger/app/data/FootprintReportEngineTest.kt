@@ -3,7 +3,6 @@ package com.mapledger.app.data
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Calendar
-import java.util.TimeZone
 
 class FootprintReportEngineTest {
     @Test
@@ -90,8 +89,11 @@ class FootprintReportEngineTest {
 
     @Test
     fun nightOwlAndUnmappedExpensesHandledCleanly() {
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+        // 22:30 in the device's own time zone: the engine buckets by local wall-clock time, so the test must too
+        // (it previously hard-coded Asia/Shanghai and failed on machines in other zones).
+        val cal = Calendar.getInstance().apply {
             set(2026, Calendar.NOVEMBER, 28, 22, 30, 0)
+            set(Calendar.MILLISECOND, 0)
         }
         val t1 = cal.timeInMillis
         val list = listOf(

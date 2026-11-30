@@ -1,5 +1,6 @@
 package com.mapledger.app.widget
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -20,8 +21,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 open class BaseLedgerWidgetProvider(private val isMedium: Boolean) : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        when (intent.action) {
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_DATE_CHANGED ->
+                WidgetUpdater.refresh(context)
+        }
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetUpdater.cancelMidnightTick(context)
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         if (appWidgetIds.isEmpty()) return
         val pendingResult = goAsync()
@@ -32,6 +47,13 @@ open class BaseLedgerWidgetProvider(private val isMedium: Boolean) : AppWidgetPr
                 pendingResult.finish()
             }
         }
+    }
+}
+
+/** Receives the midnight alarm and refreshes all widgets (which also schedules the next tick). */
+class WidgetTickReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == WidgetUpdater.ACTION_TICK) WidgetUpdater.refresh(context)
     }
 }
 
@@ -48,6 +70,7 @@ object WidgetUpdater {
         val smallIds = mgr.getAppWidgetIds(ComponentName(appCtx, SmallLedgerWidgetProvider::class.java))
         val mediumIds = mgr.getAppWidgetIds(ComponentName(appCtx, MediumLedgerWidgetProvider::class.java))
         if (smallIds.isEmpty() && mediumIds.isEmpty()) return
+        scheduleMidnightTick(appCtx)
         scope.launch {
             if (smallIds.isNotEmpty()) {
                 updateWidgets(appCtx, mgr, smallIds, isMedium = false)
@@ -57,6 +80,32 @@ object WidgetUpdater {
             }
         }
     }
+
+    /**
+     * Widgets show "this billing month", which changes at local midnight. updatePeriodMillis can't express that, so an
+     * inexact alarm (no exact-alarm permission needed) fires shortly after the next local midnight and refreshes.
+     */
+    fun scheduleMidnightTick(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        val am = context.getSystemService(AlarmManager::class.java) ?: return
+        val next = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            add(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 1); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        am.setAndAllowWhileIdle(AlarmManager.RTC, next, tickIntent(context))
+    }
+
+    fun cancelMidnightTick(context: Context) {
+        context.getSystemService(AlarmManager::class.java)?.cancel(tickIntent(context))
+    }
+
+    private fun tickIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context, 200,
+        Intent(context, WidgetTickReceiver::class.java).setAction(ACTION_TICK),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    const val ACTION_TICK = "com.mapledger.app.action.WIDGET_MIDNIGHT_TICK"
 
     internal suspend fun updateWidgets(
         context: Context,
