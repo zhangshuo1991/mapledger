@@ -6,10 +6,20 @@ plugins {
 }
 
 // Secrets are read from files at build time; never hard-coded or logged.
-val keysDir = File(System.getenv("MAPLEDGER_KEYS") ?: "/workspace/mapledger-keys")
+val keyDirCandidates = listOfNotNull(
+    System.getenv("MAPLEDGER_KEYS")?.takeIf { it.isNotBlank() }?.let(::File),
+    File("/workspace/mapledger-keys"),
+    File(System.getProperty("user.home"), ".local/mapledger-keys"),
+)
+val keysDir: File = keyDirCandidates.firstOrNull { File(it, "amap.key").isFile }
+    ?: keyDirCandidates.firstOrNull { it.isDirectory }
+    ?: File("/workspace/mapledger-keys")
 fun secret(name: String): String? = File(keysDir, name).takeIf { it.isFile }?.readText()?.trim()
 // Amap key lookup order: -PAMAP_KEY / ~/.gradle/gradle.properties, env AMAP_KEY, then $keysDir/amap.key
 val amapKey: String = (findProperty("AMAP_KEY") as String?) ?: System.getenv("AMAP_KEY") ?: secret("amap.key") ?: ""
+if (amapKey.isBlank()) {
+    logger.warn("WARNING: AMAP_KEY is blank; AMap map/search authentication will fail at runtime.")
+}
 val releasePass: String? = (findProperty("RELEASE_STORE_PASSWORD") as String?) ?: secret("release.pass")
 
 android {

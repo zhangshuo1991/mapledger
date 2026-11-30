@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_pin"
+        android:shortcutId="quick_pin"
+        android:shortcutLongLabel="@string/shortcut_pin_long"
+        android:shortcutShortLabel="@string/shortcut_pin_short">
+        <intent
+            android:action="com.mapledger.app.action.QUICK_PIN"
+            android:targetClass="com.mapledger.app.MainActivity"
+            android:targetPackage="com.mapledger.app" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_online"
+        android:shortcutId="quick_online"
+        android:shortcutLongLabel="@string/shortcut_online_long"
+        android:shortcutShortLabel="@string/shortcut_online_short">
+        <intent
+            android:action="com.mapledger.app.action.QUICK_ONLINE"
+            android:targetClass="com.mapledger.app.MainActivity"
+            android:targetPackage="com.mapledger.app" />
+    </shortcut>
+</shortcuts>

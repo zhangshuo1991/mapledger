@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">地图记账</string>
+    <string name="shortcut_pin_short">当前位置记一笔</string>
+    <string name="shortcut_pin_long">在当前位置记一笔</string>
+    <string name="shortcut_online_short">线上记一笔</string>
+    <string name="shortcut_online_long">记录一笔线上消费</string>
+    <string name="widget_small_desc">2×2 轻记小组件 · 显示本月支出与双快捷记账入口</string>
+    <string name="widget_medium_desc">4×2 快捷记账卡片 · 显示账期总览与快速记一笔</string>
 </resources>

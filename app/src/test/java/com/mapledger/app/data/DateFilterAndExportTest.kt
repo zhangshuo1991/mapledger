@@ -54,17 +54,27 @@ class DateFilterAndExportTest {
     @Test
     fun exportersProduceValidCsvAndJson() {
         val list = listOf(
-            Expense(1, 12850, Category.FOOD.name, "p1", "测试店,A\"B", "火锅", 31.23, 121.47, 1_700_000_000_000L, "备注,带\"引号\""),
+            Expense(1, 12850, Category.FOOD.name, "p1", "测试店,A\"B", "火锅", 31.23, 121.47, 1_700_000_000_000L, "备注,带\"引号\"", isOnline = false),
+            Expense(2, 6900, Category.SHOPPING.name, "online:taobao", "淘宝", "线上渠道", 0.0, 0.0, 1_700_005_000_000L, "猫粮", isOnline = true),
         )
         val csv = LedgerExporter.exportToCsv(list)
-        assertTrue(csv.startsWith("\uFEFFid,time,"))
+        assertTrue(csv.startsWith("\uFEFFid,time,scene,"))
+        assertTrue(csv.contains(",线下,p1,"))
+        assertTrue(csv.contains(",线上,online:taobao,淘宝,"))
+        assertTrue(csv.contains(",6900,,,猫粮"))
         assertTrue(csv.contains("\"测试店,A\"\"B\""))
         assertTrue(csv.contains("\"备注,带\"\"引号\"\"\""))
 
         val json = JSONObject(LedgerExporter.exportToJson(list))
-        assertEquals(1, json.getInt("count"))
-        val item = json.getJSONArray("expenses").getJSONObject(0)
-        assertEquals(12850L, item.getLong("amountCents"))
-        assertEquals("备注,带\"引号\"", item.getString("note"))
+        assertEquals(2, json.getInt("count"))
+        val item0 = json.getJSONArray("expenses").getJSONObject(0)
+        assertEquals(12850L, item0.getLong("amountCents"))
+        assertEquals("线下", item0.getString("scene"))
+        assertFalse(item0.getBoolean("isOnline"))
+        assertEquals("备注,带\"引号\"", item0.getString("note"))
+
+        val item1 = json.getJSONArray("expenses").getJSONObject(1)
+        assertEquals("线上", item1.getString("scene"))
+        assertTrue(item1.getBoolean("isOnline"))
     }
 }

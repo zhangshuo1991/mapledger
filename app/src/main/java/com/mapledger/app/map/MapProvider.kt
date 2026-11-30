@@ -3,6 +3,8 @@ package com.mapledger.app.map
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
+import com.mapledger.app.data.TransitMode
+import com.mapledger.app.data.WalkerAvatar
 import com.mapledger.app.place.GeoPoint
 
 /** A spending marker drawn on the map: one per place, colored by category. */
@@ -17,11 +19,23 @@ data class MapPin(
     val badgeText: String = "",
 )
 
+data class TransitArc(
+    val id: String,
+    val from: GeoPoint,
+    val to: GeoPoint,
+    val mode: TransitMode,
+    val colorArgb: Int,
+)
+
 /** Imperative handle to the map, created by a [MapProvider]. */
 @Stable
 interface MapController {
     fun animateTo(point: GeoPoint, zoom: Float? = null, durationMs: Long = 450)
     fun fitBounds(points: List<GeoPoint>, paddingPx: Int = 140, durationMs: Long = 600)
+    /** Smooth frame-by-frame motion-track follow camera with 3D pitch. */
+    fun followTrack(point: GeoPoint, zoom: Float, tilt: Float = 38f, bearing: Float = 0f)
+    /** Reset any 3D pitch/bearing back to flat overhead map view. */
+    fun resetTilt(durationMs: Long = 420)
     /** Pixel (in the map view) the camera target sits at; the center pin is drawn at the same spot. */
     fun setTargetAnchor(xPx: Int, yPx: Int)
     /** Play a drop animation on the pin for [placeId] (after saving an expense). */
@@ -33,11 +47,11 @@ interface MapEvents {
     fun onCameraIdle(target: GeoPoint, byUser: Boolean)
     fun onPinClick(placeId: String)
     fun onPoiClick(poiId: String, name: String, point: GeoPoint)
+    fun onMapLongClick(point: GeoPoint) {}
 }
 
 /**
- * Pluggable map backend. v1 ships [com.mapledger.app.map.amap.AmapMapProvider];
- * another SDK (MapLibre, Tencent…) only needs to implement this + PlaceSearch + LocationProvider.
+ * Pluggable map backend implemented on Android with AMap 3D SDK.
  */
 interface MapProvider {
     @Composable
@@ -46,9 +60,17 @@ interface MapProvider {
         initial: GeoPoint,
         darkTheme: Boolean,
         satellite: Boolean = false,
+        pureMode: Boolean = false,
         pins: List<MapPin>,
+        transitArcs: List<TransitArc> = emptyList(),
         routePoints: List<GeoPoint> = emptyList(),
         movingPoint: GeoPoint? = null,
+        walkerAvatar: WalkerAvatar = WalkerAvatar.SHIBA,
+        movingTransitMode: TransitMode? = null,
+        movingWalkPhase: Int = 0,
+        movingFacingRight: Boolean = true,
+        movingAngleRad: Float = 0f,
+        movingAltitudeProgress: Float = 0.5f,
         routeColor: Int = 0xFF1F6FEB.toInt(),
         myLocation: GeoPoint?,
         events: MapEvents,
@@ -59,7 +81,6 @@ interface MapProvider {
 data class LocationResult(val point: GeoPoint, val city: String = "")
 
 interface LocationProvider {
-    /** One-shot current location in the map's datum, or null on failure/timeout. */
     suspend fun current(): GeoPoint?
     suspend fun currentWithCity(): LocationResult? = current()?.let { LocationResult(it) }
 }

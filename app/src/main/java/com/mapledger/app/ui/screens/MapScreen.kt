@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.mapledger.app.NearbyState
 import com.mapledger.app.SearchState
 import com.mapledger.app.data.Category
+import com.mapledger.app.data.CurrencyCatalog
 import com.mapledger.app.place.Place
 import com.mapledger.app.place.formatDistance
 import com.mapledger.app.ui.components.*
@@ -52,7 +53,9 @@ import com.mapledger.app.ui.theme.Type
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** Floating glassmorphic chrome over the map: top bar, center pin, locate button, and collapsible nearby/search sheet. */
+enum class HomeWorld { MAP, ONLINE }
+
+/** Floating glassmorphic chrome over the map: top bar, world switcher, center pin, locate button, and collapsible nearby/search sheet. */
 @Composable
 fun MapChrome(
     nearby: NearbyState,
@@ -60,10 +63,14 @@ fun MapChrome(
     periodLabel: String,
     monthTotalCents: Long,
     monthlyBudgetCents: Long,
+    primaryCurrency: String = "CNY",
     cameraMoving: Boolean,
     locating: Boolean,
     locationDenied: Boolean,
     storyActive: Boolean,
+    homeWorld: HomeWorld,
+    pureMapMode: Boolean,
+    offlinePinCount: Int,
     visits: (String) -> Int,
     categoryOf: (Place) -> Category,
     pinBusy: Boolean,
@@ -72,6 +79,11 @@ fun MapChrome(
     onSearchQueryChange: (String) -> Unit,
     onSearchClear: () -> Unit,
     onPinHere: () -> Unit,
+    onOpenOnlinePicker: () -> Unit,
+    onOpenTransitPicker: () -> Unit,
+    onCreateCustomPlace: (String) -> Unit,
+    onSwitchHomeWorld: (HomeWorld) -> Unit,
+    onTogglePureMode: () -> Unit,
     onLocate: () -> Unit,
     onRetry: () -> Unit,
     onOpenLedger: () -> Unit,
@@ -89,7 +101,8 @@ fun MapChrome(
     val insets = WindowInsets.systemBars
     val topInset = insets.getTop(density)
     val bottomInset = insets.getBottom(density)
-    val peekPx = with(density) { 286.dp.toPx() }
+    val peekPx = with(density) { 218.dp.toPx() }
+    val topChromePx = with(density) { 96.dp.toPx() }
 
     val sheetHidden by remember {
         derivedStateOf {
@@ -101,14 +114,16 @@ fun MapChrome(
         if (size.height > 0) {
             val h = size.height.toFloat()
             LaunchedEffect(size) {
-                val expanded = topInset + with(density) { 84.dp.toPx() }
+                val expanded = topInset + with(density) { 116.dp.toPx() }
                 val hidden = h + with(density) { 48.dp.toPx() }
-                sheet.updateAnchors(listOf(expanded, h * 0.40f, h - peekPx, hidden), initialIndex = 2)
-                val ay = ((topInset + (h - peekPx)) / 2f).roundToInt()
+                sheet.updateAnchors(listOf(expanded, h * 0.42f, h - peekPx, hidden), initialIndex = 2)
+                val visibleTop = topInset + topChromePx
+                val ay = ((visibleTop + (h - peekPx)) / 2f).roundToInt()
                 onPinAnchor(size.width / 2, ay)
             }
-            if (!storyActive) {
-                val anchorY = (topInset + (h - peekPx)) / 2f
+            if (!storyActive && homeWorld == HomeWorld.MAP && !pureMapMode) {
+                val visibleTop = topInset + topChromePx
+                val anchorY = (visibleTop + (h - peekPx)) / 2f
                 CenterPin(
                     lifted = cameraMoving,
                     modifier = Modifier.offset { IntOffset(size.width / 2, anchorY.roundToInt()) },
@@ -126,113 +141,234 @@ fun MapChrome(
                 ),
         )
 
-        // Minimalist Glass Top Bar: Left Period/Total Pill, Right AI Story + Settings
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Minimalist Glass Top Bar + Centered World Switcher (地图 | 线上)
+        Column(
+            Modifier.fillMaxWidth().statusBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val src = remember { MutableInteractionSource() }
-            Column(
-                Modifier.pressScale(src, 0.96f)
-                    .glassSurface(RoundedCornerShape(22.dp), elevation = 12.dp)
-                    .clickable(src, null) { view.hapticTick(haptics); onOpenLedger() }
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(periodLabel, style = Type.caption, color = p.text2)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    val src = remember { MutableInteractionSource() }
+                    Column(
+                        Modifier.pressScale(src, 0.96f)
+                            .glassSurface(RoundedCornerShape(20.dp), elevation = 12.dp)
+                            .clickable(src, null) { view.hapticTick(haptics); onOpenLedger() }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                periodLabel,
+                                style = Type.caption,
+                                color = p.text2,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                CurrencyCatalog.symbolFor(primaryCurrency),
+                                style = Type.bodyStrong,
+                                color = p.text,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            RollingText(formatMoney(monthTotalCents), Type.bodyStrong.copy(fontFeatureSettings = "tnum"), p.text)
+                        }
+                        if (monthlyBudgetCents > 0) {
+                            val ratio = (monthTotalCents.toFloat() / monthlyBudgetCents).coerceIn(0f, 1f)
+                            val barColor = when {
+                                monthTotalCents > monthlyBudgetCents -> p.danger
+                                ratio > 0.85f -> p.warning
+                                else -> p.accent
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Box(Modifier.width(84.dp).height(3.dp).clip(CircleShape).background(p.surface2)) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth(ratio).clip(CircleShape).background(barColor))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                if (homeWorld == HomeWorld.MAP) {
+                    val pureSrc = remember { MutableInteractionSource() }
+                    Row(
+                        Modifier.height(40.dp).pressScale(pureSrc, 0.92f)
+                            .then(
+                                if (pureMapMode) Modifier.clip(CircleShape).background(p.accent)
+                                else Modifier.glassSurface(CircleShape, elevation = 12.dp)
+                            )
+                            .clickable(pureSrc, null) { view.hapticTick(haptics); onTogglePureMode() }
+                            .padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (pureMapMode) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            "足迹模式",
+                            tint = if (pureMapMode) p.onAccent else p.text,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "足迹",
+                            style = Type.caption,
+                            color = if (pureMapMode) p.onAccent else p.text,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                     Spacer(Modifier.width(8.dp))
-                    Text("¥", style = Type.bodyStrong, color = p.text)
-                    RollingText(formatMoney(monthTotalCents), Type.bodyStrong.copy(fontFeatureSettings = "tnum"), p.text)
                 }
-                if (monthlyBudgetCents > 0) {
-                    val ratio = (monthTotalCents.toFloat() / monthlyBudgetCents).coerceIn(0f, 1f)
-                    val barColor = when {
-                        monthTotalCents > monthlyBudgetCents -> p.danger
-                        ratio > 0.85f -> Color(0xFFF59E0B)
-                        else -> p.accent
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Box(Modifier.width(92.dp).height(3.dp).clip(CircleShape).background(p.surface2)) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(ratio).clip(CircleShape).background(barColor))
-                    }
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            RoundButton(
-                icon = Icons.Rounded.AutoAwesome,
-                desc = "轨迹与报告",
-                onClick = onOpenStory,
-                tint = p.accent,
-            )
-            Spacer(Modifier.width(10.dp))
-            RoundButton(
-                icon = Icons.Rounded.Settings,
-                desc = "设置",
-                onClick = onOpenSettings,
-            )
-        }
-
-        if (!storyActive) {
-            // Locate button rides above the sheet and stays anchored cleanly at bottom-end when hidden.
-            val maxLocateY = if (size.height > 0) (size.height - bottomInset - with(density) { 68.dp.toPx() }).roundToInt() else 10_000
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(end = 16.dp)
-                    .offset {
-                        val o = sheet.offset
-                        val y = if (sheet.anchors.isEmpty()) 10_000 else (o - 62.dp.toPx()).roundToInt().coerceIn(0, maxLocateY)
-                        IntOffset(0, y)
-                    }
-                    .graphicsLayer {
-                        val a = sheet.anchors
-                        alpha = if (a.size < 3) 1f else ((sheet.offset - a[1]) / (a[2] - a[1])).coerceIn(0f, 1f)
-                    },
-            ) {
                 RoundButton(
-                    icon = if (locationDenied) Icons.Rounded.LocationDisabled else Icons.Rounded.MyLocation,
-                    desc = "定位",
-                    onClick = onLocate,
-                    spinning = locating,
+                    icon = Icons.Rounded.Route,
+                    desc = "足迹剧场",
+                    onClick = onOpenStory,
+                    tint = p.accent,
+                )
+                Spacer(Modifier.width(8.dp))
+                RoundButton(
+                    icon = Icons.Rounded.Settings,
+                    desc = "设置",
+                    onClick = onOpenSettings,
                 )
             }
 
-            NearbySheet(
-                state = sheet,
-                nearby = nearby,
-                searchState = searchState,
-                visits = visits,
-                categoryOf = categoryOf,
-                pinBusy = pinBusy,
-                locationDenied = locationDenied,
-                onPlaceClick = onPlaceClick,
-                onSearchResultClick = onSearchResultClick,
-                onSearchQueryChange = onSearchQueryChange,
-                onSearchClear = onSearchClear,
-                onPinHere = onPinHere,
-                onHideSheet = { scope.launch { sheet.animateToIndex(3) } },
-                onRetry = onRetry,
-            )
-
-            // Re-open pill shown when the list is hidden
-            AnimatedVisibility(
-                visible = sheetHidden,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 22.dp),
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
-            ) {
-                val reopenSrc = remember { MutableInteractionSource() }
+            if (!storyActive) {
                 Row(
-                    Modifier.pressScale(reopenSrc, 0.95f)
+                    Modifier
+                        .height(36.dp)
+                        .glassSurface(CircleShape, elevation = 10.dp)
+                        .padding(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    WorldSwitchSegment(
+                        icon = Icons.Rounded.Map,
+                        label = "地图",
+                        active = homeWorld == HomeWorld.MAP,
+                        onClick = { view.hapticTick(haptics); onSwitchHomeWorld(HomeWorld.MAP) },
+                    )
+                    WorldSwitchSegment(
+                        icon = Icons.Rounded.Cloud,
+                        label = "线上",
+                        active = homeWorld == HomeWorld.ONLINE,
+                        onClick = { view.hapticTick(haptics); onSwitchHomeWorld(HomeWorld.ONLINE) },
+                    )
+                }
+            }
+        }
+
+        if (!storyActive && homeWorld == HomeWorld.MAP) {
+            if (pureMapMode) {
+                val exitSrc = remember { MutableInteractionSource() }
+                Row(
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 22.dp)
                         .glassSurface(CircleShape, strong = true, elevation = 14.dp)
-                        .clickable(reopenSrc, null) {
-                            view.hapticTick(haptics)
-                            scope.launch { sheet.animateToIndex(2) }
-                        }
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.AddLocationAlt, null, tint = p.accent, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Visibility, null, tint = p.accent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("记一笔 · 搜地点", style = Type.bodyStrong, color = p.text)
+                    Text(
+                        "我的足迹 · $offlinePinCount 处",
+                        style = Type.bodyStrong,
+                        color = p.text,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.heightIn(min = 44.dp)
+                            .pressScale(exitSrc, 0.94f)
+                            .clip(CircleShape)
+                            .clickable(exitSrc, null) { view.hapticTick(haptics); onTogglePureMode() }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "退出",
+                            style = Type.caption,
+                            color = p.accent,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(p.accent.copy(alpha = 0.14f))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            } else {
+                // Locate button rides above the sheet and stays anchored cleanly at bottom-end when hidden.
+                val maxLocateY = if (size.height > 0) (size.height - bottomInset - with(density) { 64.dp.toPx() }).roundToInt() else 10_000
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(end = 16.dp)
+                        .offset {
+                            val o = sheet.offset
+                            val y = if (sheet.anchors.isEmpty()) 10_000 else (o - 54.dp.toPx()).roundToInt().coerceIn(0, maxLocateY)
+                            IntOffset(0, y)
+                        }
+                        .graphicsLayer {
+                            val a = sheet.anchors
+                            alpha = if (a.size < 3) 1f else ((sheet.offset - a[1]) / (a[2] - a[1])).coerceIn(0f, 1f)
+                        },
+                ) {
+                    RoundButton(
+                        icon = if (locationDenied) Icons.Rounded.LocationDisabled else Icons.Rounded.MyLocation,
+                        desc = "定位",
+                        onClick = onLocate,
+                        spinning = locating,
+                    )
+                }
+
+                NearbySheet(
+                    state = sheet,
+                    nearby = nearby,
+                    searchState = searchState,
+                    visits = visits,
+                    categoryOf = categoryOf,
+                    pinBusy = pinBusy,
+                    locationDenied = locationDenied,
+                    onPlaceClick = onPlaceClick,
+                    onSearchResultClick = onSearchResultClick,
+                    onSearchQueryChange = onSearchQueryChange,
+                    onSearchClear = onSearchClear,
+                    onPinHere = onPinHere,
+                    onOpenOnlinePicker = onOpenOnlinePicker,
+                    onOpenTransitPicker = onOpenTransitPicker,
+                    onCreateCustomPlace = onCreateCustomPlace,
+                    onOpenLocationSettings = onLocate,
+                    onHideSheet = { scope.launch { sheet.animateToIndex(3) } },
+                    onRetry = onRetry,
+                )
+
+                // Re-open pill shown when the list is hidden
+                AnimatedVisibility(
+                    visible = sheetHidden,
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 22.dp),
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                ) {
+                    val reopenSrc = remember { MutableInteractionSource() }
+                    Row(
+                        Modifier.pressScale(reopenSrc, 0.95f)
+                            .glassSurface(CircleShape, strong = true, elevation = 14.dp)
+                            .clickable(reopenSrc, null) {
+                                view.hapticTick(haptics)
+                                scope.launch { sheet.animateToIndex(2) }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.AddLocationAlt, null, tint = p.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("记一笔 · 搜地点", style = Type.bodyStrong, color = p.text, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -252,17 +388,42 @@ private fun RoundButton(
     val view = LocalView.current
     val haptics = LocalHapticsEnabled.current
     Box(
-        Modifier.size(46.dp).pressScale(src, 0.9f)
+        Modifier.size(40.dp).pressScale(src, 0.9f)
             .glassSurface(CircleShape, elevation = 12.dp)
             .clickable(src, null) { view.hapticTick(haptics); onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        if (spinning) CircularProgressIndicator(Modifier.size(20.dp), color = p.accent, strokeWidth = 2.dp)
-        else Icon(icon, desc, tint = tint ?: p.text, modifier = Modifier.size(21.dp))
+        if (spinning) CircularProgressIndicator(Modifier.size(18.dp), color = p.accent, strokeWidth = 2.dp)
+        else Icon(icon, desc, tint = tint ?: p.text, modifier = Modifier.size(19.dp))
     }
 }
 
 /** The "where" pin. Lifts while the map moves, drops back with a bouncy spring when it settles. */
+@Composable
+private fun WorldSwitchSegment(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val bg by animateColorAsState(if (active) p.accent else Color.Transparent, tween(180), label = "worldBg")
+    val fg by animateColorAsState(if (active) p.onAccent else p.text2, tween(180), label = "worldFg")
+    Row(
+        Modifier
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(14.dp))
+        Text(label, style = Type.caption, color = fg, maxLines = 1, softWrap = false)
+    }
+}
+
 @Composable
 private fun CenterPin(lifted: Boolean, modifier: Modifier) {
     val p = LocalPalette.current
@@ -299,6 +460,10 @@ private fun NearbySheet(
     onSearchQueryChange: (String) -> Unit,
     onSearchClear: () -> Unit,
     onPinHere: () -> Unit,
+    onOpenOnlinePicker: () -> Unit,
+    onOpenTransitPicker: () -> Unit,
+    onCreateCustomPlace: (String) -> Unit,
+    onOpenLocationSettings: () -> Unit,
     onHideSheet: () -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -320,26 +485,34 @@ private fun NearbySheet(
     ) {
         // Minimal header: drag handle + [search pill | pin button | hide button]
         Column(Modifier.fillMaxWidth().sheetDrag(state).padding(horizontal = 16.dp)) {
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(36.dp, 5.dp).clip(CircleShape).background(p.text3.copy(alpha = 0.45f)))
             }
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     Modifier.weight(1f)
+                        .heightIn(min = 40.dp)
                         .clip(CircleShape)
                         .background(p.surface2.copy(alpha = 0.80f))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(start = 12.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Search, null, tint = p.text3, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f)) {
+                    Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                         if (searchState.query.isEmpty()) {
-                            Text("搜地点…", style = Type.body.copy(fontSize = 14.sp), color = p.text3)
+                            Text(
+                                "搜地点…",
+                                style = Type.body.copy(fontSize = 14.sp),
+                                color = p.text3,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         BasicTextField(
                             value = searchState.query,
@@ -357,77 +530,178 @@ private fun NearbySheet(
                         )
                     }
                     if (searchState.loading) {
-                        CircularProgressIndicator(Modifier.size(15.dp), color = p.accent, strokeWidth = 2.dp)
+                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(15.dp), color = p.accent, strokeWidth = 2.dp)
+                        }
                     } else if (searchState.query.isNotEmpty()) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            "清空搜索",
-                            tint = p.text2,
-                            modifier = Modifier.size(18.dp).clickable {
+                        Box(
+                            Modifier.size(44.dp).clip(CircleShape).clickable {
                                 focus.clearFocus()
                                 onSearchClear()
                             },
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, "清空搜索", tint = p.text2, modifier = Modifier.size(18.dp))
+                        }
+                    } else {
+                        Spacer(Modifier.width(10.dp))
                     }
                 }
 
-                // Compact Pin Here action button
+                // Pin Here action button (44dp touch target, 36dp visual circle)
                 Box(
-                    Modifier.size(38.dp).clip(CircleShape).background(p.accent).clickable {
+                    Modifier.size(44.dp).clip(CircleShape).clickable {
                         view.hapticTick(haptics)
                         onPinHere()
                     },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (pinBusy) CircularProgressIndicator(Modifier.size(16.dp), color = p.onAccent, strokeWidth = 2.dp)
-                    else Icon(Icons.Rounded.AddLocationAlt, "记在图钉处", tint = p.onAccent, modifier = Modifier.size(18.dp))
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(p.accent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (pinBusy) CircularProgressIndicator(Modifier.size(16.dp), color = p.onAccent, strokeWidth = 2.dp)
+                        else Icon(Icons.Rounded.AddLocationAlt, "记在图钉处", tint = p.onAccent, modifier = Modifier.size(18.dp))
+                    }
                 }
 
-                // Compact Hide Sheet button
+                // Hide Sheet button (44dp touch target, 36dp visual circle)
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(p.surface2.copy(alpha = 0.80f)).clickable {
+                    Modifier.size(44.dp).clip(CircleShape).clickable {
                         view.hapticTick(haptics)
                         focus.clearFocus()
                         onHideSheet()
                     },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, "收起列表", tint = p.text2, modifier = Modifier.size(20.dp))
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(p.surface2.copy(alpha = 0.80f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, "收起列表", tint = p.text2, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
 
+            Spacer(Modifier.height(6.dp))
+
+            // Online & Transit quick entry pills on dedicated compact row
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.clip(CircleShape)
+                        .background(p.accent.copy(alpha = 0.14f))
+                        .clickable {
+                            view.hapticTick(haptics)
+                            focus.clearFocus()
+                            onOpenOnlinePicker()
+                        }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.ShoppingBag, "线上消费", tint = p.accent, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("线上", style = Type.caption, color = p.accent, maxLines = 1, softWrap = false)
+                }
+
+                Row(
+                    Modifier.clip(CircleShape)
+                        .background(p.accent.copy(alpha = 0.14f))
+                        .clickable {
+                            view.hapticTick(haptics)
+                            focus.clearFocus()
+                            onOpenTransitPicker()
+                        }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Flight, "出行票据", tint = p.accent, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("出行", style = Type.caption, color = p.accent, maxLines = 1, softWrap = false)
+                }
+
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "长按地图可标点",
+                    style = Type.caption,
+                    color = p.text3,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             val warnText = when {
-                searching && searchState.error != null -> searchState.error
-                !searching && nearby.error != null -> nearby.error
-                !searching && locationDenied -> "未开启定位，可拖动地图或直接搜地点"
+                searching && searchState.error != null && searchState.results.isNotEmpty() -> searchState.error
+                !searching && nearby.error != null && nearby.places.isNotEmpty() -> nearby.error
                 else -> null
             }
             if (warnText != null) {
                 Spacer(Modifier.height(6.dp))
-                Text(warnText, style = Type.caption, color = p.text2, modifier = Modifier.padding(horizontal = 4.dp))
+                Text(warnText, style = Type.caption, color = p.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+            } else if (!searching && locationDenied) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.accent.copy(alpha = 0.10f))
+                        .clickable { view.hapticTick(haptics); onOpenLocationSettings() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "未开启定位，可拖动地图或直接搜地点",
+                        style = Type.caption,
+                        color = p.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("去开启", style = Type.caption.copy(color = p.accent), maxLines = 1, softWrap = false)
+                    Icon(Icons.Rounded.ChevronRight, null, tint = p.accent, modifier = Modifier.size(15.dp))
+                }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
         }
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(p.hairline))
 
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f).imePadding(),
-            contentPadding = PaddingValues(bottom = 120.dp),
+            contentPadding = PaddingValues(
+                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp,
+            ),
         ) {
             if (searching) {
+                val trimmed = searchState.query.trim()
                 when {
                     searchState.loading && searchState.results.isEmpty() -> items(4, key = { "ssk$it" }) { SkeletonRow(it) }
                     searchState.error != null && searchState.results.isEmpty() -> item(key = "serr") {
                         ErrorRow(searchState.error) { onSearchQueryChange(searchState.query) }
                     }
-                    !searchState.loading && searchState.results.isEmpty() -> item(key = "sempty") {
-                        EmptySearchRow(searchState.query)
-                    }
-                    else -> items(searchState.results, key = { "s_${it.id}" }, contentType = { 0 }) { place ->
-                        PlaceRow(place, categoryOf(place), visits(place.id), Modifier.animateItem()) {
-                            focus.clearFocus()
-                            onSearchResultClick(place)
+                    else -> {
+                        if (!searchState.loading && searchState.results.isEmpty()) {
+                            item(key = "sempty") { EmptySearchRow(searchState.query) }
+                        } else {
+                            items(searchState.results, key = { "s_${it.id}" }, contentType = { 0 }) { place ->
+                                PlaceRow(place, categoryOf(place), visits(place.id), Modifier.animateItem()) {
+                                    focus.clearFocus()
+                                    onSearchResultClick(place)
+                                }
+                            }
+                        }
+                        if (trimmed.isNotEmpty()) {
+                            item(key = "scustom_create") {
+                                CustomCreateRow(trimmed) {
+                                    focus.clearFocus()
+                                    onCreateCustomPlace(trimmed)
+                                }
+                            }
                         }
                     }
                 }
@@ -459,7 +733,43 @@ private fun PlaceRow(place: Place, category: Category, visits: Int, modifier: Mo
         CategoryBadge(category)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(place.name, style = Type.bodyStrong, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    place.name,
+                    style = Type.bodyStrong,
+                    color = p.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (place.isOnline) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "线上",
+                        style = Type.caption,
+                        color = p.accent,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.accent.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                } else if (place.isCustom) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "我的标注",
+                        style = Type.caption,
+                        color = p.accent,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.accent.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val meta = listOf(category.label, place.typeName, place.address)
@@ -475,27 +785,64 @@ private fun PlaceRow(place: Place, category: Category, visits: Int, modifier: Mo
                 if (visits > 0) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "来过 $visits 次", style = Type.caption, color = p.accent,
+                        if (place.isOnline) "下单 $visits 次" else "来过 $visits 次",
+                        style = Type.caption,
+                        color = p.accent,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(p.accent.copy(alpha = 0.12f))
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
             }
         }
-        if (place.distanceM > 0) {
+        if (!place.isOnline && place.distanceM > 0) {
             Spacer(Modifier.width(10.dp))
-            Text(formatDistance(place.distanceM), style = Type.caption.copy(fontFeatureSettings = "tnum"), color = p.text3)
+            Text(
+                formatDistance(place.distanceM),
+                style = Type.caption.copy(fontFeatureSettings = "tnum"),
+                color = p.text3,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
+    }
+}
+
+@Composable
+private fun CustomCreateRow(name: String, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val haptics = LocalHapticsEnabled.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { view.hapticTick(haptics); onClick() }
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(p.accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.AddLocationAlt, null, tint = p.accent, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("在地图中心标注「$name」", style = Type.bodyStrong, color = p.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("创建为私人地标，下次自动出现在列表顶部", style = Type.caption, color = p.text2, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = p.text3)
     }
 }
 
 @Composable
 private fun EmptySearchRow(query: String) {
     val p = LocalPalette.current
-    Column(Modifier.fillMaxWidth().padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Rounded.SearchOff, null, tint = p.text3, modifier = Modifier.size(30.dp))
-        Spacer(Modifier.height(10.dp))
-        Text("没找到「${query.trim()}」", style = Type.body, color = p.text2)
+    Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Rounded.SearchOff, null, tint = p.text3, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.height(8.dp))
+        Text("地图暂未收录「${query.trim()}」", style = Type.body, color = p.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

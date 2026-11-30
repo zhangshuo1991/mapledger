@@ -78,13 +78,13 @@ fun PrivacyScreen(onAgree: () -> Unit, onDecline: () -> Unit) {
             }
             val src = remember { MutableInteractionSource() }
             Box(
-                Modifier.fillMaxWidth().height(54.dp).pressScale(src, 0.97f).clip(RoundedCornerShape(16.dp))
+                Modifier.fillMaxWidth().height(48.dp).pressScale(src, 0.97f).clip(RoundedCornerShape(14.dp))
                     .background(p.accent).clickable(src, null, onClick = onAgree),
                 contentAlignment = Alignment.Center,
-            ) { Text("同意并继续", style = Type.headline, color = p.onAccent) }
+            ) { Text("同意并继续", style = Type.headline, color = p.onAccent, maxLines = 1, softWrap = false) }
             Text(
-                "不同意", style = Type.body, color = p.text2, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onDecline).padding(vertical = 16.dp),
+                "不同意", style = Type.body, color = p.text2, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onDecline).padding(vertical = 14.dp),
             )
         }
     }

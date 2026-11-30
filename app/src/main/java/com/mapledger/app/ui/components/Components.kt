@@ -20,11 +20,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.mapledger.app.data.Category
 import java.text.DecimalFormat
+
+private val intMoneyFmt = ThreadLocal.withInitial { DecimalFormat("#,##0") }
 
 fun View.hapticTick(enabled: Boolean = true) {
     if (enabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -119,5 +123,66 @@ fun CategoryBadge(category: Category, size: Dp = 40.dp, iconSize: Dp = 20.dp, fi
         contentAlignment = Alignment.Center,
     ) {
         Icon(category.icon, null, tint = if (filled) Color.White else category.color, modifier = Modifier.size(iconSize))
+    }
+}
+
+/** Editorial magazine-style amount display: bold integer paired with smaller, softer decimal digits. */
+@Composable
+fun EditorialMoneyText(
+    cents: Long,
+    currencySymbol: String = "¥",
+    integerStyle: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    decimalScale: Float = 0.66f,
+    zeroDecimals: Boolean = false,
+) {
+    val absCents = kotlin.math.abs(cents)
+    val sign = if (cents < 0) "-" else ""
+    val intPart = intMoneyFmt.get()!!.format(absCents / 100L)
+    val decNum = (absCents % 100L).toInt()
+    val totalChars = sign.length + currencySymbol.length + intPart.length + if (zeroDecimals) 0 else 3
+    val fitScale = when {
+        totalChars >= 14 -> 0.70f
+        totalChars >= 11 -> 0.82f
+        totalChars >= 9 -> 0.90f
+        else -> 1f
+    }
+    val scaledIntStyle = integerStyle.copy(
+        fontSize = integerStyle.fontSize * fitScale,
+        fontFeatureSettings = "tnum",
+    )
+    val decStyle = scaledIntStyle.copy(
+        fontSize = scaledIntStyle.fontSize * decimalScale,
+        fontWeight = FontWeight.Medium,
+    )
+    Row(modifier) {
+        Text(
+            "$sign$currencySymbol",
+            style = scaledIntStyle.copy(fontSize = scaledIntStyle.fontSize * 0.64f, fontWeight = FontWeight.SemiBold),
+            color = color.copy(alpha = 0.78f),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.alignByBaseline().padding(end = 3.dp),
+        )
+        Text(
+            intPart,
+            style = scaledIntStyle,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.alignByBaseline().weight(1f, fill = false),
+        )
+        if (!zeroDecimals) {
+            Text(
+                ".%02d".format(decNum),
+                style = decStyle,
+                color = color.copy(alpha = 0.56f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.alignByBaseline(),
+            )
+        }
     }
 }

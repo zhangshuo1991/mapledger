@@ -1,0 +1,594 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0D0F56014C2F46DB08FF9D53 /* TrajectoryShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = AC7C0A04E5710B7828F945D4 /* TrajectoryShaders.metal */; };
+		147E9717C4F385D409AC4A90 /* LedgerExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D978B0E8431F8B924401D271 /* LedgerExporter.swift */; };
+		18B1CB78DA5B419B2E67C6AD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 39E12269742072E294431B3B /* Assets.xcassets */; };
+		1D76DFBC1D2FFDCDCE104532 /* OnlineChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74CEC37E1E9297BA5855B76D /* OnlineChannels.swift */; };
+		25C42FBE975B85C8C8AADD60 /* MapSearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43C4A12E966B9E6111F811B /* MapSearchService.swift */; };
+		27AD2E6D34B69740E3DE5F42 /* AmountSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBF767B19D49540B01EBB352 /* AmountSheetView.swift */; };
+		3B870648396D703A9A77A7C9 /* MapLedgerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FF7E82B5CCA874ABBAA9959 /* MapLedgerApp.swift */; };
+		4284181C1CC4A31B254A6831 /* GlassPickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0C44EEED18AE22D3C29400C /* GlassPickers.swift */; };
+		50DF44A818BB5CCC88CD47EF /* StoryOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DEEB325498DF8156B286B98 /* StoryOverlayView.swift */; };
+		528B93D9116634C2C20621DF /* NearbySheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53007DCDAF05864D4EC9A532 /* NearbySheetView.swift */; };
+		553BD90D1BAC939BAEBD47C2 /* TrajectoryCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B85A7ABD82A80A50844BB0A /* TrajectoryCanvasView.swift */; };
+		5D999B226B1DEF4BEFCA9802 /* LedgerListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C43B558E1F923BABBBB5E98 /* LedgerListView.swift */; };
+		61F6630AE3D208B25789D3A3 /* ExpenseCategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B8BB06637206ECBCE9F9525 /* ExpenseCategory.swift */; };
+		661D824ECA1F3771C2DFA957 /* RootMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C490FB01FE92134E95C0F12A /* RootMapView.swift */; };
+		7E24C15875F95BC12EC7242E /* OnlineChannelSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE975D1A00B275B45DFAD061 /* OnlineChannelSheet.swift */; };
+		9313C271F33F827071069F2B /* GlassStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2026A3F88E35841F5D1D08E /* GlassStyle.swift */; };
+		BA82AE97A1DFBA158D14D6E8 /* MotionTiltService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3418487B0D6604DB7DEF2987 /* MotionTiltService.swift */; };
+		BF03E2DB996EBCBAF31FF782 /* MapLedgerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6783EE0C7463860C79647D82 /* MapLedgerUITests.swift */; };
+		CB76EB09E4E0F8342DDF578F /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D600728AF479C2B1A3F347A /* AppSettings.swift */; };
+		D34C5DBE698DDB88135EBF3A /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D3FE916D5A44704240944EA /* LocationService.swift */; };
+		D4A176D3D324309D9A147E6A /* LedgerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D5E307194017D18F88AC8D1 /* LedgerViewModel.swift */; };
+		D61A62C58CDA5D032EB45F08 /* CelebrationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2FAD75AC2C67DA5F69E5C5 /* CelebrationEffects.swift */; };
+		DED36C643F769022F45949E6 /* PlaceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF45F45DFF77EE3174E4849F /* PlaceDetailView.swift */; };
+		E6A223B691DEF1DCD29399A8 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD7D97CB2EE69D42E82BD67A /* SettingsView.swift */; };
+		F2C2978FDB7E79E5D1E06AAC /* LedgerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A0CE1FFC6C392B676D9228 /* LedgerModels.swift */; };
+		4BDB1E6F12A8286D5BD3F449 /* FootprintReportEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDF8C593D507BB5111E2D5A0 /* FootprintReportEngine.swift */; };
+		A022D87B46ADA2D2066B8B0A /* PersonaPosterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D37B37642D310F753246C02 /* PersonaPosterView.swift */; };
+		A1142AC112FFA279AF09C7BD /* TransitHubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = B090813676A62601FE12EC8B /* TransitHubs.swift */; };
+		382F9C6F12AD072E75196D54 /* EncryptedVaultService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81CCE732FAAD7ECA77BBD7F9 /* EncryptedVaultService.swift */; };
+		FACB19421DAE5B98A966F6A3 /* TransitTicketSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13DD64F6AD98C6FC2E8D44A6 /* TransitTicketSheet.swift */; };
+		B4D82F911C0A4E7B9D1023A1 /* OnlineBubbleCloudView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E93A122D1B5F8CAE2134B2 /* OnlineBubbleCloudView.swift */; };
+		A7E1B201C3D4E50617283901 /* CurrencyAndInstallment.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1B201C3D4E50617283901 /* CurrencyAndInstallment.swift */; };
+		A7E1B202C3D4E50617283902 /* InstallmentManageSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1B202C3D4E50617283902 /* InstallmentManageSheet.swift */; };
+		A7E1B203C3D4E50617283903 /* QuickActionRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1B203C3D4E50617283903 /* QuickActionRouter.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		6098585B5B30CB28F0F8D1F0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4ACCF084C9C3404FD40C4EB6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D644DE579440AAC7BA8E84BF;
+			remoteInfo = MapLedger;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		1B8BB06637206ECBCE9F9525 /* ExpenseCategory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseCategory.swift; sourceTree = "<group>"; };
+		1C43B558E1F923BABBBB5E98 /* LedgerListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerListView.swift; sourceTree = "<group>"; };
+		1D600728AF479C2B1A3F347A /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		3418487B0D6604DB7DEF2987 /* MotionTiltService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionTiltService.swift; sourceTree = "<group>"; };
+		39E12269742072E294431B3B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		3D5E307194017D18F88AC8D1 /* LedgerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerViewModel.swift; sourceTree = "<group>"; };
+		4FF7E82B5CCA874ABBAA9959 /* MapLedgerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapLedgerApp.swift; sourceTree = "<group>"; };
+		53007DCDAF05864D4EC9A532 /* NearbySheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbySheetView.swift; sourceTree = "<group>"; };
+		5D3FE916D5A44704240944EA /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
+		6783EE0C7463860C79647D82 /* MapLedgerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapLedgerUITests.swift; sourceTree = "<group>"; };
+		6B85A7ABD82A80A50844BB0A /* TrajectoryCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrajectoryCanvasView.swift; sourceTree = "<group>"; };
+		74CEC37E1E9297BA5855B76D /* OnlineChannels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineChannels.swift; sourceTree = "<group>"; };
+		84A0CE1FFC6C392B676D9228 /* LedgerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerModels.swift; sourceTree = "<group>"; };
+		8DEEB325498DF8156B286B98 /* StoryOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoryOverlayView.swift; sourceTree = "<group>"; };
+		9311A4CB80943D1AF0D3F632 /* MapLedger.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MapLedger.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0C44EEED18AE22D3C29400C /* GlassPickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassPickers.swift; sourceTree = "<group>"; };
+		A43C4A12E966B9E6111F811B /* MapSearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapSearchService.swift; sourceTree = "<group>"; };
+		AA79F16EF98E4BE5B933E917 /* MapLedgerUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MapLedgerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC7C0A04E5710B7828F945D4 /* TrajectoryShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = TrajectoryShaders.metal; sourceTree = "<group>"; };
+		BC2FAD75AC2C67DA5F69E5C5 /* CelebrationEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CelebrationEffects.swift; sourceTree = "<group>"; };
+		C490FB01FE92134E95C0F12A /* RootMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootMapView.swift; sourceTree = "<group>"; };
+		CF45F45DFF77EE3174E4849F /* PlaceDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceDetailView.swift; sourceTree = "<group>"; };
+		D978B0E8431F8B924401D271 /* LedgerExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerExporter.swift; sourceTree = "<group>"; };
+		DBF767B19D49540B01EBB352 /* AmountSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmountSheetView.swift; sourceTree = "<group>"; };
+		DE975D1A00B275B45DFAD061 /* OnlineChannelSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineChannelSheet.swift; sourceTree = "<group>"; };
+		E2026A3F88E35841F5D1D08E /* GlassStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassStyle.swift; sourceTree = "<group>"; };
+		FD7D97CB2EE69D42E82BD67A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		DDF8C593D507BB5111E2D5A0 /* FootprintReportEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FootprintReportEngine.swift; sourceTree = "<group>"; };
+		9D37B37642D310F753246C02 /* PersonaPosterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaPosterView.swift; sourceTree = "<group>"; };
+		B090813676A62601FE12EC8B /* TransitHubs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransitHubs.swift; sourceTree = "<group>"; };
+		81CCE732FAAD7ECA77BBD7F9 /* EncryptedVaultService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncryptedVaultService.swift; sourceTree = "<group>"; };
+		13DD64F6AD98C6FC2E8D44A6 /* TransitTicketSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransitTicketSheet.swift; sourceTree = "<group>"; };
+		C7E93A122D1B5F8CAE2134B2 /* OnlineBubbleCloudView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineBubbleCloudView.swift; sourceTree = "<group>"; };
+		B7E1B201C3D4E50617283901 /* CurrencyAndInstallment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurrencyAndInstallment.swift; sourceTree = "<group>"; };
+		B7E1B202C3D4E50617283902 /* InstallmentManageSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallmentManageSheet.swift; sourceTree = "<group>"; };
+		B7E1B203C3D4E50617283903 /* QuickActionRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickActionRouter.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		3164DAF86FC7778CDD337D84 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				E2026A3F88E35841F5D1D08E /* GlassStyle.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+		50D9E2887CE83062F3807469 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				1D600728AF479C2B1A3F347A /* AppSettings.swift */,
+				1B8BB06637206ECBCE9F9525 /* ExpenseCategory.swift */,
+				84A0CE1FFC6C392B676D9228 /* LedgerModels.swift */,
+				74CEC37E1E9297BA5855B76D /* OnlineChannels.swift */,
+				B090813676A62601FE12EC8B /* TransitHubs.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		526B939CA23C7D54733FE68A /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				D978B0E8431F8B924401D271 /* LedgerExporter.swift */,
+				5D3FE916D5A44704240944EA /* LocationService.swift */,
+				A43C4A12E966B9E6111F811B /* MapSearchService.swift */,
+				3418487B0D6604DB7DEF2987 /* MotionTiltService.swift */,
+				DDF8C593D507BB5111E2D5A0 /* FootprintReportEngine.swift */,
+				81CCE732FAAD7ECA77BBD7F9 /* EncryptedVaultService.swift */,
+				B7E1B201C3D4E50617283901 /* CurrencyAndInstallment.swift */,
+				B7E1B203C3D4E50617283903 /* QuickActionRouter.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		8DB7542A4F185B27E878D3CB /* Shaders */ = {
+			isa = PBXGroup;
+			children = (
+				AC7C0A04E5710B7828F945D4 /* TrajectoryShaders.metal */,
+			);
+			path = Shaders;
+			sourceTree = "<group>";
+		};
+		A9F35741A1E4CCF0BD0DDF11 /* MapLedger */ = {
+			isa = PBXGroup;
+			children = (
+				39E12269742072E294431B3B /* Assets.xcassets */,
+				4FF7E82B5CCA874ABBAA9959 /* MapLedgerApp.swift */,
+				50D9E2887CE83062F3807469 /* Models */,
+				526B939CA23C7D54733FE68A /* Services */,
+				8DB7542A4F185B27E878D3CB /* Shaders */,
+				3164DAF86FC7778CDD337D84 /* Theme */,
+				BBCC4613E5E86F25891E9719 /* ViewModels */,
+				EB97D07604C3323D51F5DC84 /* Views */,
+			);
+			path = MapLedger;
+			sourceTree = "<group>";
+		};
+		B31ABEDE640F5BFCC710CA27 /* MapLedgerUITests */ = {
+			isa = PBXGroup;
+			children = (
+				6783EE0C7463860C79647D82 /* MapLedgerUITests.swift */,
+			);
+			path = MapLedgerUITests;
+			sourceTree = "<group>";
+		};
+		BBCC4613E5E86F25891E9719 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				3D5E307194017D18F88AC8D1 /* LedgerViewModel.swift */,
+			);
+			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		CD8FCC20B45553155C1418D4 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				9311A4CB80943D1AF0D3F632 /* MapLedger.app */,
+				AA79F16EF98E4BE5B933E917 /* MapLedgerUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D099C4161C33FFDB43A433BE = {
+			isa = PBXGroup;
+			children = (
+				A9F35741A1E4CCF0BD0DDF11 /* MapLedger */,
+				B31ABEDE640F5BFCC710CA27 /* MapLedgerUITests */,
+				CD8FCC20B45553155C1418D4 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EB97D07604C3323D51F5DC84 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				DBF767B19D49540B01EBB352 /* AmountSheetView.swift */,
+				BC2FAD75AC2C67DA5F69E5C5 /* CelebrationEffects.swift */,
+				A0C44EEED18AE22D3C29400C /* GlassPickers.swift */,
+				1C43B558E1F923BABBBB5E98 /* LedgerListView.swift */,
+				53007DCDAF05864D4EC9A532 /* NearbySheetView.swift */,
+				DE975D1A00B275B45DFAD061 /* OnlineChannelSheet.swift */,
+				CF45F45DFF77EE3174E4849F /* PlaceDetailView.swift */,
+				C490FB01FE92134E95C0F12A /* RootMapView.swift */,
+				FD7D97CB2EE69D42E82BD67A /* SettingsView.swift */,
+				8DEEB325498DF8156B286B98 /* StoryOverlayView.swift */,
+				6B85A7ABD82A80A50844BB0A /* TrajectoryCanvasView.swift */,
+				9D37B37642D310F753246C02 /* PersonaPosterView.swift */,
+				13DD64F6AD98C6FC2E8D44A6 /* TransitTicketSheet.swift */,
+				C7E93A122D1B5F8CAE2134B2 /* OnlineBubbleCloudView.swift */,
+				B7E1B202C3D4E50617283902 /* InstallmentManageSheet.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		380270C68022E642F3E1E861 /* MapLedgerUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8F5CBD15A0A219F4A19743CD /* Build configuration list for PBXNativeTarget "MapLedgerUITests" */;
+			buildPhases = (
+				4CB95697EE6CA844C6BCC06B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B103E15FA330EFC52CAC02FE /* PBXTargetDependency */,
+			);
+			name = MapLedgerUITests;
+			packageProductDependencies = (
+			);
+			productName = MapLedgerUITests;
+			productReference = AA79F16EF98E4BE5B933E917 /* MapLedgerUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D644DE579440AAC7BA8E84BF /* MapLedger */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EFD318D0DAFC8087DB0CEB8D /* Build configuration list for PBXNativeTarget "MapLedger" */;
+			buildPhases = (
+				AD4C5155D66BF9484E755FBA /* Sources */,
+				46F8F0EA256A3DC1BA72310B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MapLedger;
+			packageProductDependencies = (
+			);
+			productName = MapLedger;
+			productReference = 9311A4CB80943D1AF0D3F632 /* MapLedger.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4ACCF084C9C3404FD40C4EB6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					380270C68022E642F3E1E861 = {
+						DevelopmentTeam = "";
+						TestTargetID = D644DE579440AAC7BA8E84BF;
+					};
+					D644DE579440AAC7BA8E84BF = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 85938FE957BC3164E925EAD7 /* Build configuration list for PBXProject "MapLedger" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = D099C4161C33FFDB43A433BE;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = CD8FCC20B45553155C1418D4 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D644DE579440AAC7BA8E84BF /* MapLedger */,
+				380270C68022E642F3E1E861 /* MapLedgerUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		46F8F0EA256A3DC1BA72310B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				18B1CB78DA5B419B2E67C6AD /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4CB95697EE6CA844C6BCC06B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BF03E2DB996EBCBAF31FF782 /* MapLedgerUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AD4C5155D66BF9484E755FBA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				27AD2E6D34B69740E3DE5F42 /* AmountSheetView.swift in Sources */,
+				CB76EB09E4E0F8342DDF578F /* AppSettings.swift in Sources */,
+				D61A62C58CDA5D032EB45F08 /* CelebrationEffects.swift in Sources */,
+				61F6630AE3D208B25789D3A3 /* ExpenseCategory.swift in Sources */,
+				4284181C1CC4A31B254A6831 /* GlassPickers.swift in Sources */,
+				9313C271F33F827071069F2B /* GlassStyle.swift in Sources */,
+				147E9717C4F385D409AC4A90 /* LedgerExporter.swift in Sources */,
+				5D999B226B1DEF4BEFCA9802 /* LedgerListView.swift in Sources */,
+				F2C2978FDB7E79E5D1E06AAC /* LedgerModels.swift in Sources */,
+				D4A176D3D324309D9A147E6A /* LedgerViewModel.swift in Sources */,
+				D34C5DBE698DDB88135EBF3A /* LocationService.swift in Sources */,
+				3B870648396D703A9A77A7C9 /* MapLedgerApp.swift in Sources */,
+				25C42FBE975B85C8C8AADD60 /* MapSearchService.swift in Sources */,
+				BA82AE97A1DFBA158D14D6E8 /* MotionTiltService.swift in Sources */,
+				528B93D9116634C2C20621DF /* NearbySheetView.swift in Sources */,
+				7E24C15875F95BC12EC7242E /* OnlineChannelSheet.swift in Sources */,
+				1D76DFBC1D2FFDCDCE104532 /* OnlineChannels.swift in Sources */,
+				DED36C643F769022F45949E6 /* PlaceDetailView.swift in Sources */,
+				661D824ECA1F3771C2DFA957 /* RootMapView.swift in Sources */,
+				E6A223B691DEF1DCD29399A8 /* SettingsView.swift in Sources */,
+				50DF44A818BB5CCC88CD47EF /* StoryOverlayView.swift in Sources */,
+				553BD90D1BAC939BAEBD47C2 /* TrajectoryCanvasView.swift in Sources */,
+				0D0F56014C2F46DB08FF9D53 /* TrajectoryShaders.metal in Sources */,
+				4BDB1E6F12A8286D5BD3F449 /* FootprintReportEngine.swift in Sources */,
+				A022D87B46ADA2D2066B8B0A /* PersonaPosterView.swift in Sources */,
+				A1142AC112FFA279AF09C7BD /* TransitHubs.swift in Sources */,
+				382F9C6F12AD072E75196D54 /* EncryptedVaultService.swift in Sources */,
+				FACB19421DAE5B98A966F6A3 /* TransitTicketSheet.swift in Sources */,
+				B4D82F911C0A4E7B9D1023A1 /* OnlineBubbleCloudView.swift in Sources */,
+				A7E1B201C3D4E50617283901 /* CurrencyAndInstallment.swift in Sources */,
+				A7E1B202C3D4E50617283902 /* InstallmentManageSheet.swift in Sources */,
+				A7E1B203C3D4E50617283903 /* QuickActionRouter.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B103E15FA330EFC52CAC02FE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D644DE579440AAC7BA8E84BF /* MapLedger */;
+			targetProxy = 6098585B5B30CB28F0F8D1F0 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0D84A6BBE3CE7A0645A88561 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		723B840D1ED860C6568451AC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = MapLedger;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "用于发现你身边的店铺与地点，并在地图上记录消费足迹";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mapledger.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		952C740F314BB06FF5B38C39 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mapledger.ios.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = MapLedger;
+			};
+			name = Debug;
+		};
+		99DBC02852FB19B628890B32 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mapledger.ios.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = MapLedger;
+			};
+			name = Release;
+		};
+		9A9A1E46BF2263E1C73E6D23 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = MapLedger;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "用于发现你身边的店铺与地点，并在地图上记录消费足迹";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mapledger.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D6AFB665D85081AD0E839B8D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		85938FE957BC3164E925EAD7 /* Build configuration list for PBXProject "MapLedger" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0D84A6BBE3CE7A0645A88561 /* Debug */,
+				D6AFB665D85081AD0E839B8D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8F5CBD15A0A219F4A19743CD /* Build configuration list for PBXNativeTarget "MapLedgerUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				952C740F314BB06FF5B38C39 /* Debug */,
+				99DBC02852FB19B628890B32 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EFD318D0DAFC8087DB0CEB8D /* Build configuration list for PBXNativeTarget "MapLedger" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				723B840D1ED860C6568451AC /* Debug */,
+				9A9A1E46BF2263E1C73E6D23 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 4ACCF084C9C3404FD40C4EB6 /* Project object */;
+}

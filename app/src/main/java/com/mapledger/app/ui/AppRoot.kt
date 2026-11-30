@@ -28,31 +28,42 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mapledger.app.MainActivity
 import com.mapledger.app.MainViewModel
 import com.mapledger.app.MapCommand
 import com.mapledger.app.SavedEvent
 import com.mapledger.app.data.Category
+import com.mapledger.app.data.CurrencyCatalog
+import com.mapledger.app.data.Expense
 import com.mapledger.app.data.MapStyleMode
+import com.mapledger.app.data.OnlineChannels
 import com.mapledger.app.data.ThemeMode
 import com.mapledger.app.data.label
 import com.mapledger.app.map.MapController
 import com.mapledger.app.map.MapEvents
 import com.mapledger.app.map.MapPin
 import com.mapledger.app.map.MapProvider
+import com.mapledger.app.map.TransitArc
 import com.mapledger.app.map.amap.AmapMapProvider
 import com.mapledger.app.place.GeoPoint
 import com.mapledger.app.place.Place
+import com.mapledger.app.ui.components.InstallmentManageDialog
 import com.mapledger.app.ui.components.LocalHazeState
+import com.mapledger.app.ui.components.OnlineChannelPickerDialog
+import com.mapledger.app.ui.components.TransitTicketDialog
 import com.mapledger.app.ui.components.formatMoney
 import com.mapledger.app.ui.components.glassSurface
 import com.mapledger.app.ui.screens.*
 import com.mapledger.app.ui.theme.LocalPalette
 import com.mapledger.app.ui.theme.Type
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
@@ -61,7 +72,11 @@ import kotlinx.coroutines.launch
 private val mapProvider: MapProvider = AmapMapProvider()
 
 @Composable
-fun AppRoot(vm: MainViewModel = viewModel()) {
+fun AppRoot(
+    vm: MainViewModel = viewModel(),
+    initialQuickAction: String? = null,
+    onConsumeQuickAction: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
@@ -109,13 +124,52 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
     }
 
     var amountPlace by remember { mutableStateOf<Place?>(null) }
+    var editingExpense by remember { mutableStateOf<Expense?>(null) }
+    var showOnlinePicker by remember { mutableStateOf(false) }
+    var showTransitPicker by remember { mutableStateOf(false) }
     var showLedger by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var toast by remember { mutableStateOf<SavedEvent?>(null) }
     var deleted by remember { mutableStateOf<com.mapledger.app.data.Expense?>(null) }
     var undoGen by remember { mutableIntStateOf(0) }
+    var managingInstallment by remember { mutableStateOf<Expense?>(null) }
+    var managingGroup by remember { mutableStateOf<List<Expense>>(emptyList()) }
+    LaunchedEffect(managingInstallment) {
+        val target = managingInstallment
+        val gid = target?.installmentGroupId ?: ""
+        managingGroup = if (gid.isNotBlank()) vm.loadInstallmentGroup(gid) else emptyList()
+    }
     LaunchedEffect(deleted) { if (deleted != null) { delay(6000); deleted = null } }
+
+    LaunchedEffect(initialQuickAction) {
+        when (initialQuickAction) {
+            MainActivity.ACTION_QUICK_PIN -> {
+                showLedger = false
+                showSettings = false
+                detailId = null
+                editingExpense = null
+                showOnlinePicker = false
+                showTransitPicker = false
+                val pt = myLocation ?: center
+                pinBusy = true
+                val place = vm.describe(pt)
+                pinBusy = false
+                amountPlace = place
+                onConsumeQuickAction()
+            }
+            MainActivity.ACTION_QUICK_ONLINE -> {
+                showLedger = false
+                showSettings = false
+                detailId = null
+                editingExpense = null
+                showTransitPicker = false
+                amountPlace = null
+                showOnlinePicker = true
+                onConsumeQuickAction()
+            }
+        }
+    }
 
     fun hasPerm() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -165,9 +219,13 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
     LaunchedEffect(Unit) {
         vm.saved.collect { ev ->
             toast = ev
-            delay(260)
-            controller?.bouncePin(ev.placeId)
-            delay(1900)
+            if (!ev.isOnline) {
+                delay(260)
+                controller?.bouncePin(ev.placeId)
+                delay(1900)
+            } else {
+                delay(2160)
+            }
             if (toast == ev) toast = null
         }
     }
@@ -181,7 +239,15 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 }
                 is MapCommand.FitBounds -> {
                     suppressIdle = true
-                    controller?.fitBounds(cmd.points, paddingPx = 150, durationMs = 650)
+                    controller?.fitBounds(cmd.points, paddingPx = 150, durationMs = 750)
+                }
+                is MapCommand.FollowTrack -> {
+                    suppressIdle = true
+                    controller?.followTrack(cmd.point, cmd.zoom, cmd.tilt)
+                }
+                MapCommand.ResetTilt -> {
+                    suppressIdle = true
+                    controller?.resetTilt(420)
                 }
                 is MapCommand.OpenPlace -> detailId = cmd.placeId
                 is MapCommand.ShareText -> {
@@ -191,6 +257,30 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                     }
                     runCatching { ctx.startActivity(Intent.createChooser(intent, "分享城市探店清单")) }
                 }
+                is MapCommand.ShareImage -> {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, cmd.uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { ctx.startActivity(Intent.createChooser(intent, "分享全息消费人格海报")) }
+                }
+            }
+        }
+    }
+
+    val transitArcs = remember(expenses, story.active, story.replay) {
+        if (story.active) {
+            story.replay?.stops.orEmpty().mapNotNull { st ->
+                val mode = st.transitMode ?: return@mapNotNull null
+                val dest = st.destPoint ?: return@mapNotNull null
+                TransitArc(st.expenseId.toString(), st.point, dest, mode, mode.colorLong.toInt())
+            }
+        } else {
+            expenses.mapNotNull { e ->
+                val mode = e.parsedTransitMode ?: return@mapNotNull null
+                if (kotlin.math.abs(e.destLat) < 0.0001 && kotlin.math.abs(e.destLng) < 0.0001) return@mapNotNull null
+                TransitArc(e.id.toString(), GeoPoint(e.lat, e.lng), GeoPoint(e.destLat, e.destLng), mode, mode.colorLong.toInt())
             }
         }
     }
@@ -202,6 +292,11 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             replay.stops.mapIndexed { idx, stop ->
                 val activeStop = idx == replay.currentIndex
                 val futureStop = replay.playing && idx > replay.currentIndex
+                val amountLabel = when {
+                    activeStop -> "¥${formatMoney(stop.amountCents, trimZeros = true)} · ${stop.placeName.take(6)}"
+                    idx < replay.currentIndex || !replay.playing -> "¥${formatMoney(stop.amountCents, trimZeros = true)}"
+                    else -> ""
+                }
                 MapPin(
                     placeId = "stop_${idx}_${stop.placeId}",
                     point = stop.point,
@@ -210,13 +305,13 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                     dimmed = futureStop,
                     highlighted = activeStop,
                     badgeText = "${idx + 1}",
-                    label = "",
+                    label = amountLabel,
                 )
             }
         } else {
             val hl = story.highlightedPlaceIds
             val hasFilter = story.active && hl.isNotEmpty()
-            pinSource.map { s ->
+            pinSource.filter { !it.isOnline && it.hasCoord }.map { s ->
                 MapPin(
                     placeId = s.placeId,
                     point = GeoPoint(s.lat, s.lng),
@@ -232,9 +327,11 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
     }
 
     fun openAmount(place: Place) {
-        suppressIdle = true
-        center = place.point
-        controller?.animateTo(place.point, null, 380)
+        if (!place.isOnline) {
+            suppressIdle = true
+            center = place.point
+            controller?.animateTo(place.point, null, 380)
+        }
         amountPlace = place
     }
 
@@ -249,13 +346,13 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                     return
                 }
                 center = target
-                if (located && !story.active) vm.searchAround(target)
+                if (located && !story.active && !settings.pureMapMode) vm.searchAround(target)
             }
             override fun onPinClick(placeId: String) {
                 if (placeId.startsWith("stop_")) {
                     val idx = placeId.removePrefix("stop_").substringBefore('_').toIntOrNull()
                     if (idx != null) {
-                        vm.handleA2uiAction(com.mapledger.app.a2ui.A2uiAction("replay.jumpTo", mapOf("index" to idx)))
+                        vm.jumpToStoryStop(idx)
                         return
                     }
                 }
@@ -263,6 +360,20 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             }
             override fun onPoiClick(poiId: String, name: String, point: GeoPoint) {
                 scope.launch { openAmount(vm.placeById(poiId, name, point)) }
+            }
+            override fun onMapLongClick(point: GeoPoint) {
+                if (!story.active) {
+                    scope.launch {
+                        val base = vm.describe(point)
+                        val custom = base.copy(
+                            id = "custom:${java.util.UUID.randomUUID().toString().take(8)}",
+                            typeName = "",
+                            isCustom = true,
+                        )
+                        center = point
+                        amountPlace = custom
+                    }
+                }
             }
         }
     }
@@ -277,13 +388,36 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 initial = center,
                 darkTheme = darkMap,
                 satellite = settings.mapStyle == MapStyleMode.SATELLITE,
+                pureMode = settings.pureMapMode,
                 pins = pins,
+                transitArcs = transitArcs,
                 routePoints = if (story.active) story.animatedRoutePoints.ifEmpty { story.routePoints } else emptyList(),
                 movingPoint = if (story.active) story.movingPoint else null,
+                walkerAvatar = settings.walkerAvatar,
+                movingTransitMode = story.movingTransitMode,
+                movingWalkPhase = story.walkTick % 4,
+                movingFacingRight = story.movingFacingRight,
+                movingAngleRad = story.movingAngleRad,
+                movingAltitudeProgress = story.movingAltitudeProgress,
                 routeColor = palette.accent.toArgb(),
                 myLocation = myLocation,
                 events = events,
                 onReady = { controller = it },
+            )
+        }
+
+        var homeWorld by remember { mutableStateOf(HomeWorld.MAP) }
+
+        AnimatedVisibility(
+            visible = homeWorld == HomeWorld.ONLINE && !story.active,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(180)),
+        ) {
+            OnlineBubbleCloud(
+                summaries = summaries,
+                periodLabel = dateFilter.label(settings.billingStartDay),
+                onOpenPlace = { detailId = it },
+                onAddOnline = { showOnlinePicker = true },
             )
         }
 
@@ -294,16 +428,20 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 periodLabel = dateFilter.label(settings.billingStartDay),
                 monthTotalCents = monthTotal,
                 monthlyBudgetCents = settings.monthlyBudgetCents,
+                primaryCurrency = settings.primaryCurrency,
                 cameraMoving = cameraMoving,
                 locating = locating,
                 locationDenied = denied,
                 storyActive = story.active,
+                homeWorld = homeWorld,
+                pureMapMode = settings.pureMapMode,
+                offlinePinCount = summaries.count { !it.isOnline },
                 visits = { id -> allSummaries.firstOrNull { it.placeId == id }?.visits ?: 0 },
                 categoryOf = vm::categoryFor,
                 pinBusy = pinBusy,
                 onPlaceClick = { openAmount(it) },
                 onSearchResultClick = { place ->
-                    vm.searchAround(place.point, force = true)
+                    if (!place.isOnline) vm.searchAround(place.point, force = true)
                     openAmount(place)
                 },
                 onSearchQueryChange = { vm.updateSearchQuery(it, center) },
@@ -316,6 +454,23 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                         amountPlace = place
                     }
                 },
+                onOpenOnlinePicker = { showOnlinePicker = true },
+                onOpenTransitPicker = { showTransitPicker = true },
+                onCreateCustomPlace = { name ->
+                    val custom = Place(
+                        id = "custom:${java.util.UUID.randomUUID().toString().take(8)}",
+                        name = name,
+                        typeName = "",
+                        typeCode = "",
+                        category = Category.OTHER,
+                        point = center,
+                        distanceM = 0,
+                        isCustom = true,
+                    )
+                    openAmount(custom)
+                },
+                onSwitchHomeWorld = { homeWorld = it },
+                onTogglePureMode = { vm.togglePureMapMode() },
                 onLocate = {
                     if (hasPerm()) locateAndSearch()
                     else if (denied && located) {
@@ -326,7 +481,10 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 },
                 onRetry = { vm.searchAround(center, force = true) },
                 onOpenLedger = { showLedger = true },
-                onOpenStory = { vm.openStory() },
+                onOpenStory = {
+                    homeWorld = HomeWorld.MAP
+                    vm.openStory()
+                },
                 onOpenSettings = { showSettings = true },
                 onPinAnchor = { x, y -> pinAnchor = x to y },
             )
@@ -339,9 +497,18 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             ) {
                 StoryOverlay(
                     state = story,
+                    walkerAvatar = settings.walkerAvatar,
+                    onSwitchScope = { vm.switchStoryScope(it) },
+                    onStartSampleWalk = { vm.startSampleWalk() },
+                    onPlay = { vm.playStoryReplay() },
+                    onPause = { vm.pauseStoryReplay() },
+                    onStep = { vm.stepStoryReplay(it) },
+                    onJumpToStop = { vm.jumpToStoryStop(it) },
+                    onFitRoute = { vm.fitStoryRoute() },
+                    onOpenPlace = { vm.openPlaceFromStory(it) },
+                    onSharePoster = { vm.shareStoryPoster(ctx) },
+                    onCycleWalker = { vm.cycleWalkerAvatar() },
                     onClose = { vm.closeStory() },
-                    onRefresh = { vm.refreshStory() },
-                    onAction = { vm.handleA2uiAction(it) },
                 )
             }
         }
@@ -359,11 +526,13 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 dateFilter = dateFilter,
                 billingStartDay = settings.billingStartDay,
                 monthlyBudgetCents = settings.monthlyBudgetCents,
+                primaryCurrency = settings.primaryCurrency,
                 onShiftMonth = { vm.shiftMonth(it) },
                 onSetDateFilter = { vm.setDateFilter(it) },
                 onBack = { showLedger = false },
                 onOpenPlace = { detailId = it },
                 onDelete = { vm.delete(it); deleted = it },
+                onManageInstallment = { managingInstallment = it },
                 undoGeneration = undoGen,
             )
         }
@@ -373,11 +542,37 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             enter = slideInHorizontally(slideSpec) { it } + fadeIn(tween(120)),
             exit = slideOutHorizontally(slideSpec) { it } + fadeOut(tween(200, delayMillis = 80)),
         ) {
+            var latestFxMillis by remember { mutableLongStateOf(vm.fxStore.lastUpdatedMillis()) }
+            LaunchedEffect(showSettings) {
+                if (showSettings) latestFxMillis = vm.fxStore.lastUpdatedMillis()
+            }
+            fun pinWidget(providerClass: Class<*>) {
+                val mgr = android.appwidget.AppWidgetManager.getInstance(ctx)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && mgr.isRequestPinAppWidgetSupported) {
+                    val ok = mgr.requestPinAppWidget(android.content.ComponentName(ctx, providerClass), null, null)
+                    if (ok) {
+                        Toast.makeText(ctx, "已向桌面发起添加请求，请在系统弹窗中确认", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(ctx, "当前桌面不支持一键添加，请长按桌面空白处 → 小组件添加", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    Toast.makeText(ctx, "当前桌面不支持一键添加，请长按桌面空白处 → 小组件添加", Toast.LENGTH_LONG).show()
+                }
+            }
             SettingsScreen(
                 settings = settings,
                 hasLocationPermission = hasPerm(),
                 expenseCount = allExpenses.size,
+                fxLastUpdatedMillis = latestFxMillis,
                 onUpdateSettings = { vm.updateSettings(it) },
+                onRefreshFx = {
+                    vm.refreshFxRates { ok ->
+                        latestFxMillis = vm.fxStore.lastUpdatedMillis()
+                        Toast.makeText(ctx, if (ok) "实时汇率已更新" else "离线模式：使用内置基准汇率", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onPinSmallWidget = { pinWidget(com.mapledger.app.widget.SmallLedgerWidgetProvider::class.java) },
+                onPinMediumWidget = { pinWidget(com.mapledger.app.widget.MediumLedgerWidgetProvider::class.java) },
                 onExportCsv = { exportCsvLauncher.launch("mapledger-export.csv") },
                 onExportJson = { exportJsonLauncher.launch("mapledger-export.json") },
                 onClearOverrides = {
@@ -404,13 +599,15 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             val visits by remember(id) { vm.expensesAt(id ?: "") }.collectAsStateWithLifecycle(emptyList())
             PlaceDetailScreen(
                 summary = summary, visits = visits,
+                primaryCurrency = settings.primaryCurrency,
                 onBack = { detailId = null },
                 onRecord = {
                     summary?.let {
                         val place = Place(
                             id = it.placeId, name = it.placeName, typeName = it.placeType, typeCode = "",
                             category = Category.of(it.category), point = GeoPoint(it.lat, it.lng), distanceM = 0,
-                            isCustom = it.placeId.startsWith("pin:"),
+                            isCustom = it.placeId.startsWith("pin:") || it.placeId.startsWith("online:custom:"),
+                            isOnline = it.isOnline,
                         )
                         amountPlace = place
                     }
@@ -423,33 +620,143 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                         controller?.animateTo(center, 17f, 600)
                     }
                 },
+                onManageInstallment = { managingInstallment = it },
+                onEditExpense = { editingExpense = it },
             )
         }
 
         CompositionLocalProvider(LocalHazeState provides mapHazeState) {
-            val ap = amountPlace
+            if (showOnlinePicker) {
+                val customChannels = remember(allSummaries) { OnlineChannels.customChannelsFrom(allSummaries) }
+                OnlineChannelPickerDialog(
+                    customChannels = customChannels,
+                    visits = { id -> allSummaries.firstOrNull { it.placeId == id }?.visits ?: 0 },
+                    onDismiss = { showOnlinePicker = false },
+                    onSelect = { place ->
+                        showOnlinePicker = false
+                        openAmount(place)
+                    },
+                )
+            }
+
+            val editExp = editingExpense
+            val ap = amountPlace ?: editExp?.let { e ->
+                Place(
+                    id = e.placeId,
+                    name = e.placeName,
+                    typeName = e.placeType,
+                    typeCode = "",
+                    category = Category.of(e.category),
+                    point = GeoPoint(e.lat, e.lng),
+                    distanceM = 0,
+                    isCustom = e.placeId.startsWith("custom:") || e.placeId.startsWith("pin:") || e.placeId.startsWith("online:custom:"),
+                    isOnline = e.isOnline,
+                )
+            }
             AmountSheet(
                 place = ap,
-                initialCategory = ap?.let { vm.categoryFor(it) } ?: Category.OTHER,
+                editingExpense = editExp,
+                initialCategory = editExp?.let { Category.of(it.category) } ?: ap?.let { vm.categoryFor(it) } ?: Category.OTHER,
                 autoCategory = ap?.category ?: Category.OTHER,
-                remembered = ap != null && vm.hasOverride(ap),
-                onDismiss = { amountPlace = null },
-                onSave = { cents, cat, createdAt, note ->
-                    ap?.let { vm.save(it, cents, cat, createdAt, note) }
+                remembered = editExp == null && ap != null && vm.hasOverride(ap),
+                primaryCurrency = settings.primaryCurrency,
+                secondaryCurrency = settings.secondaryCurrency,
+                fxStore = vm.fxStore,
+                onDismiss = { amountPlace = null; editingExpense = null },
+                onSave = { cents, cat, createdAt, note, customName, hasCoord, currencyCode, instCount, customPerPeriod ->
+                    val currentEdit = editingExpense
+                    if (currentEdit != null) {
+                        vm.updateExpense(
+                            existing = currentEdit,
+                            amountCents = cents,
+                            category = cat,
+                            createdAt = createdAt,
+                            note = note,
+                            customName = customName,
+                            currencyCode = currencyCode,
+                        )
+                    } else {
+                        ap?.let {
+                            vm.save(
+                                place = it,
+                                amountCents = cents,
+                                category = cat,
+                                createdAt = createdAt,
+                                note = note,
+                                customName = customName,
+                                hasCoord = hasCoord,
+                                currencyCode = currencyCode,
+                                installmentCount = instCount,
+                                customPerPeriodOriginalCents = customPerPeriod,
+                            )
+                        }
+                    }
                     amountPlace = null
+                    editingExpense = null
                 },
             )
 
-            SavedToast(toast, Modifier.align(Alignment.TopCenter))
-            UndoPill(deleted, Modifier.align(Alignment.BottomCenter)) {
+            if (showTransitPicker) {
+                TransitTicketDialog(
+                    primaryCurrency = settings.primaryCurrency,
+                    onSearchHubs = { q, mode -> vm.searchTransitHubs(q, mode) },
+                    onDismiss = { showTransitPicker = false },
+                    onSave = { mode, origin, dest, tripCode, cents, createdAt, note ->
+                        vm.saveTransit(mode, origin, dest, tripCode, cents, createdAt, note)
+                        showTransitPicker = false
+                    },
+                )
+            }
+
+            val mi = managingInstallment
+            if (mi != null) {
+                InstallmentManageDialog(
+                    targetExpense = mi,
+                    groupExpenses = managingGroup,
+                    onUpdateAmount = { newPerPeriod, applyRemaining ->
+                        vm.updateInstallmentAmount(mi, newPerPeriod, applyRemaining) { managingInstallment = null }
+                    },
+                    onUpdateTotal = { newTotal, perPeriod ->
+                        vm.updateInstallmentTotal(mi.installmentGroupId, newTotal, perPeriod) { managingInstallment = null }
+                    },
+                    onSettleEarly = {
+                        vm.settleInstallmentEarly(mi.installmentGroupId, mi.installmentIndex) { managingInstallment = null }
+                    },
+                    onDeleteGroup = {
+                        vm.deleteInstallmentGroup(mi.installmentGroupId) { managingInstallment = null }
+                    },
+                    onDismiss = { managingInstallment = null },
+                )
+            }
+
+            if (pinBusy && ap == null) {
+                Row(
+                    Modifier
+                        .align(Alignment.Center)
+                        .glassSurface(RoundedCornerShape(18.dp), strong = true, elevation = 16.dp)
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(Modifier.size(16.dp), color = palette.accent, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("正在识别当前位置…", style = Type.caption, color = palette.text, maxLines = 1, softWrap = false)
+                }
+            }
+
+            val primSym = CurrencyCatalog.symbolFor(settings.primaryCurrency)
+            SavedToast(toast, primSym, Modifier.align(Alignment.TopCenter))
+            UndoPill(deleted, primSym, Modifier.align(Alignment.BottomCenter)) {
                 deleted?.let { vm.restore(it); undoGen++ }; deleted = null
             }
         }
     }
 
-    BackHandler(amountPlace != null || detailId != null || showSettings || showLedger || story.active) {
+    BackHandler(amountPlace != null || editingExpense != null || showOnlinePicker || showTransitPicker || detailId != null || showSettings || showLedger || story.active) {
         when {
+            editingExpense != null -> editingExpense = null
             amountPlace != null -> amountPlace = null
+            showOnlinePicker -> showOnlinePicker = false
+            showTransitPicker -> showTransitPicker = false
             detailId != null -> detailId = null
             showSettings -> showSettings = false
             showLedger -> showLedger = false
@@ -459,7 +766,7 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
 }
 
 @Composable
-private fun SavedToast(ev: SavedEvent?, modifier: Modifier) {
+private fun SavedToast(ev: SavedEvent?, currencySymbol: String, modifier: Modifier) {
     val p = LocalPalette.current
     var last by remember { mutableStateOf(ev) }
     if (ev != null) last = ev
@@ -470,22 +777,29 @@ private fun SavedToast(ev: SavedEvent?, modifier: Modifier) {
     ) {
         val e = last ?: return@AnimatedVisibility
         Row(
-            Modifier.statusBarsPadding().padding(top = 66.dp)
+            Modifier.statusBarsPadding().padding(top = 108.dp, start = 16.dp, end = 16.dp)
                 .glassSurface(CircleShape, strong = true, elevation = 16.dp)
-                .padding(start = 8.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 8.dp, end = 16.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(26.dp).clip(CircleShape).background(e.category.color), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
             }
             Spacer(Modifier.width(10.dp))
-            Text("已记录 ¥${formatMoney(e.amountCents)} · ${e.category.label}", style = Type.bodyStrong, color = p.text)
+            Text(
+                "已记录 $currencySymbol${formatMoney(e.amountCents)} · ${e.category.label}",
+                style = Type.bodyStrong,
+                color = p.text,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
 @Composable
-private fun UndoPill(e: com.mapledger.app.data.Expense?, modifier: Modifier, onUndo: () -> Unit) {
+private fun UndoPill(e: com.mapledger.app.data.Expense?, currencySymbol: String, modifier: Modifier, onUndo: () -> Unit) {
     val p = LocalPalette.current
     var last by remember { mutableStateOf(e) }
     if (e != null) last = e
@@ -496,20 +810,26 @@ private fun UndoPill(e: com.mapledger.app.data.Expense?, modifier: Modifier, onU
     ) {
         val d = last ?: return@AnimatedVisibility
         Row(
-            Modifier.navigationBarsPadding().padding(bottom = 20.dp)
+            Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
                 .glassSurface(CircleShape, strong = true, elevation = 16.dp)
-                .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "已删除 ${if (d.placeName.length > 9) d.placeName.take(8) + "…" else d.placeName} ¥${formatMoney(d.amountCents)}",
-                style = Type.body, color = p.text, maxLines = 1,
+                "已删除 ${d.placeName} $currencySymbol${formatMoney(d.amountCents)}",
+                style = Type.body,
+                color = p.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             Spacer(Modifier.width(12.dp))
             Box(
                 Modifier.clip(CircleShape).background(p.accent.copy(alpha = 0.14f))
                     .clickable(onClick = onUndo).padding(horizontal = 14.dp, vertical = 8.dp),
-            ) { Text("撤销", style = Type.bodyStrong, color = p.accent) }
+            ) {
+                Text("撤销", style = Type.bodyStrong, color = p.accent, maxLines = 1, softWrap = false)
+            }
         }
     }
 }

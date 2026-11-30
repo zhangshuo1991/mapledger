@@ -17,17 +17,18 @@ interface LedgerDao {
     @Query("SELECT * FROM expenses WHERE placeId = :placeId ORDER BY createdAt DESC")
     fun expensesAt(placeId: String): Flow<List<Expense>>
 
-    // SQLite returns the bare columns from the row holding MAX(createdAt): latest name/category win.
     @Query(
         """SELECT placeId, placeName, placeType, category, lat, lng, COUNT(*) AS visits,
-           SUM(amountCents) AS totalCents, MAX(createdAt) AS lastAt
+           SUM(amountCents) AS totalCents, MAX(createdAt) AS lastAt, MAX(isOnline) AS isOnline,
+           MAX(CASE WHEN showOnMap = 1 THEN hasCoord ELSE 0 END) AS hasCoord
            FROM expenses GROUP BY placeId"""
     )
     fun placeSummaries(): Flow<List<PlaceSummary>>
 
     @Query(
         """SELECT placeId, placeName, placeType, category, lat, lng, COUNT(*) AS visits,
-           SUM(amountCents) AS totalCents, MAX(createdAt) AS lastAt
+           SUM(amountCents) AS totalCents, MAX(createdAt) AS lastAt, MAX(isOnline) AS isOnline,
+           MAX(CASE WHEN showOnMap = 1 THEN hasCoord ELSE 0 END) AS hasCoord
            FROM expenses WHERE createdAt >= :from AND createdAt < :to GROUP BY placeId"""
     )
     fun placeSummariesBetween(from: Long, to: Long): Flow<List<PlaceSummary>>
@@ -38,11 +39,26 @@ interface LedgerDao {
     @Query("SELECT COALESCE(SUM(amountCents), 0) FROM expenses WHERE createdAt >= :from AND createdAt < :to")
     fun totalBetween(from: Long, to: Long): Flow<Long>
 
+    @Query("SELECT * FROM expenses WHERE installmentGroupId = :groupId ORDER BY installmentIndex ASC, createdAt ASC")
+    suspend fun expensesByInstallmentGroup(groupId: String): List<Expense>
+
     @Insert
     suspend fun insert(e: Expense): Long
 
+    @Insert
+    suspend fun insertAll(list: List<Expense>)
+
+    @Update
+    suspend fun updateExpense(e: Expense)
+
     @Delete
     suspend fun delete(e: Expense)
+
+    @Query("DELETE FROM expenses WHERE installmentGroupId = :groupId")
+    suspend fun deleteByInstallmentGroup(groupId: String)
+
+    @Query("DELETE FROM expenses WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 
     @Upsert
     suspend fun upsertOverride(o: PlaceOverride)
@@ -53,11 +69,20 @@ interface LedgerDao {
     @Query("DELETE FROM place_overrides")
     suspend fun clearOverrides()
 
+    @Upsert
+    suspend fun upsertCustomPlace(c: CustomPlace)
+
+    @Query("SELECT * FROM custom_places ORDER BY lastUsedAt DESC")
+    fun customPlaces(): Flow<List<CustomPlace>>
+
+    @Query("DELETE FROM custom_places")
+    suspend fun clearCustomPlaces()
+
     @Query("DELETE FROM expenses")
     suspend fun clearExpenses()
 }
 
-@Database(entities = [Expense::class, PlaceOverride::class], version = 2, exportSchema = true)
+@Database(entities = [Expense::class, PlaceOverride::class, CustomPlace::class], version = 5, exportSchema = true)
 abstract class LedgerDb : RoomDatabase() {
     abstract fun dao(): LedgerDao
 
@@ -68,10 +93,52 @@ abstract class LedgerDb : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN isOnline INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN transitMode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN destPlaceName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN destLat REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN destLng REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN tripCode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN hasCoord INTEGER NOT NULL DEFAULT 1")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS custom_places (
+                        placeId TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        lat REAL NOT NULL,
+                        lng REAL NOT NULL,
+                        address TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        lastUsedAt INTEGER NOT NULL
+                    )"""
+                )
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN currencyCode TEXT NOT NULL DEFAULT 'CNY'")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN originalAmountCents INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN fxRateSnapshot REAL NOT NULL DEFAULT 1.0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN installmentGroupId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN installmentIndex INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN installmentTotal INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN installmentFeeCents INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN showOnMap INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         @Volatile private var instance: LedgerDb? = null
         fun get(ctx: Context): LedgerDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(ctx.applicationContext, LedgerDb::class.java, "ledger.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { instance = it }
         }
     }

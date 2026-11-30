@@ -14,11 +14,11 @@ enum class ThemeMode(val label: String) {
 }
 
 enum class AccentPreset(val label: String, val lightColor: Long, val darkColor: Long) {
-    BLUE("深海蓝", 0xFF1F6FEB, 0xFF4C8DFF),
-    IRIS("极光紫", 0xFF6E56CF, 0xFF9E8CFC),
-    MINT("薄荷青", 0xFF0D9488, 0xFF2DD4BF),
-    AMBER("暖日橙", 0xFFD97706, 0xFFF59E0B),
-    ROSE("玫瑰粉", 0xFFE11D48, 0xFFFB7185),
+    TERRACOTTA("赤陶暖橙", 0xFFC86442, 0xFFDF7D5B),
+    MINT("松烟青绿", 0xFF3F7D63, 0xFF5CA184),
+    BLUE("钢笔靛蓝", 0xFF4B678E, 0xFF7290BA),
+    AMBER("焦糖琥珀", 0xFFB87D2F, 0xFFD69C4E),
+    ROSE("干枯玫瑰", 0xFFB85D6F, 0xFFD47B8D),
 }
 
 enum class MapStyleMode(val label: String) {
@@ -26,31 +26,29 @@ enum class MapStyleMode(val label: String) {
     SATELLITE("卫星"),
 }
 
-enum class A2uiMode(val label: String) {
-    LOCAL_DEMO("本地演示流"),
-    REMOTE_AGENT("独立 Agent 后端"),
+enum class WalkerAvatar(val label: String, val emoji: String) {
+    SHIBA("柴犬", "🐶"),
+    CAT("小猫", "🐱"),
+    TRAVELER("旅人", "🚶");
+
+    fun next(): WalkerAvatar = entries[(ordinal + 1) % entries.size]
 }
 
 @Immutable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accent: AccentPreset = AccentPreset.BLUE,
+    val accent: AccentPreset = AccentPreset.TERRACOTTA,
     val glassBlurEnabled: Boolean = true,
     val searchRadiusM: Int = 800,
     val mapStyle: MapStyleMode = MapStyleMode.STANDARD,
+    val pureMapMode: Boolean = false,
+    val walkerAvatar: WalkerAvatar = WalkerAvatar.SHIBA,
     val monthlyBudgetCents: Long = 0L,
     val billingStartDay: Int = 1,
     val hapticsEnabled: Boolean = true,
-    val a2uiMode: A2uiMode = A2uiMode.REMOTE_AGENT,
-    val agentEndpointUrl: String = DEFAULT_CLOUDBASE_AGENT_URL,
-    val agentAuthToken: String = "",
-    val agentShareNotes: Boolean = true,
-) {
-    companion object {
-        const val DEFAULT_CLOUDBASE_AGENT_URL =
-            "https://liquid-beetle-d7g8y2gwfa2ed3e94-1251781880.ap-shanghai.app.tcloudbase.com/mapledger-a2ui"
-    }
-}
+    val primaryCurrency: String = "CNY",
+    val secondaryCurrency: String = "",
+)
 
 /** SharedPreferences-backed repository exposing reactive [AppSettings]. */
 class SettingsRepository private constructor(context: Context) {
@@ -70,24 +68,31 @@ class SettingsRepository private constructor(context: Context) {
         searchRadiusM = searchRadiusM.takeIf { it in listOf(500, 800, 1500) } ?: 800,
         monthlyBudgetCents = monthlyBudgetCents.coerceAtLeast(0L),
         billingStartDay = billingStartDay.coerceIn(1, 28),
-        agentEndpointUrl = agentEndpointUrl.trim(),
-        agentAuthToken = agentAuthToken.trim(),
+        primaryCurrency = CurrencyCatalog.normalize(primaryCurrency),
+        secondaryCurrency = secondaryCurrency.trim().uppercase().takeIf { it.isNotEmpty() && it != CurrencyCatalog.normalize(primaryCurrency) } ?: "",
     )
 
-    private fun load(): AppSettings = AppSettings(
-        themeMode = runCatching { ThemeMode.valueOf(prefs.getString(K_THEME, ThemeMode.SYSTEM.name)!!) }.getOrDefault(ThemeMode.SYSTEM),
-        accent = runCatching { AccentPreset.valueOf(prefs.getString(K_ACCENT, AccentPreset.BLUE.name)!!) }.getOrDefault(AccentPreset.BLUE),
-        glassBlurEnabled = prefs.getBoolean(K_BLUR, true),
-        searchRadiusM = prefs.getInt(K_RADIUS, 800).takeIf { it in listOf(500, 800, 1500) } ?: 800,
-        mapStyle = runCatching { MapStyleMode.valueOf(prefs.getString(K_MAP_STYLE, MapStyleMode.STANDARD.name)!!) }.getOrDefault(MapStyleMode.STANDARD),
-        monthlyBudgetCents = prefs.getLong(K_BUDGET, 0L).coerceAtLeast(0L),
-        billingStartDay = prefs.getInt(K_BILLING_DAY, 1).coerceIn(1, 28),
-        hapticsEnabled = prefs.getBoolean(K_HAPTICS, true),
-        a2uiMode = runCatching { A2uiMode.valueOf(prefs.getString(K_A2UI_MODE, A2uiMode.REMOTE_AGENT.name)!!) }.getOrDefault(A2uiMode.REMOTE_AGENT),
-        agentEndpointUrl = prefs.getString(K_AGENT_URL, null) ?: AppSettings.DEFAULT_CLOUDBASE_AGENT_URL,
-        agentAuthToken = prefs.getString(K_AGENT_TOKEN, "").orEmpty(),
-        agentShareNotes = prefs.getBoolean(K_SHARE_NOTES, true),
-    )
+    private fun load(): AppSettings {
+        val rawAccent = prefs.getString(K_ACCENT, AccentPreset.TERRACOTTA.name)
+        val accent = runCatching { AccentPreset.valueOf(rawAccent ?: "") }.getOrDefault(AccentPreset.TERRACOTTA)
+        val primary = CurrencyCatalog.normalize(prefs.getString(K_PRIMARY_CURRENCY, "CNY") ?: "CNY")
+        val rawSecondary = prefs.getString(K_SECONDARY_CURRENCY, "") ?: ""
+        val secondary = rawSecondary.trim().uppercase().takeIf { it.isNotEmpty() && it != primary } ?: ""
+        return AppSettings(
+            themeMode = runCatching { ThemeMode.valueOf(prefs.getString(K_THEME, ThemeMode.SYSTEM.name)!!) }.getOrDefault(ThemeMode.SYSTEM),
+            accent = accent,
+            glassBlurEnabled = prefs.getBoolean(K_BLUR, true),
+            searchRadiusM = prefs.getInt(K_RADIUS, 800).takeIf { it in listOf(500, 800, 1500) } ?: 800,
+            mapStyle = runCatching { MapStyleMode.valueOf(prefs.getString(K_MAP_STYLE, MapStyleMode.STANDARD.name)!!) }.getOrDefault(MapStyleMode.STANDARD),
+            pureMapMode = prefs.getBoolean(K_PURE_MODE, false),
+            walkerAvatar = runCatching { WalkerAvatar.valueOf(prefs.getString(K_WALKER, WalkerAvatar.SHIBA.name)!!) }.getOrDefault(WalkerAvatar.SHIBA),
+            monthlyBudgetCents = prefs.getLong(K_BUDGET, 0L).coerceAtLeast(0L),
+            billingStartDay = prefs.getInt(K_BILLING_DAY, 1).coerceIn(1, 28),
+            hapticsEnabled = prefs.getBoolean(K_HAPTICS, true),
+            primaryCurrency = primary,
+            secondaryCurrency = secondary,
+        )
+    }
 
     private fun save(s: AppSettings) {
         prefs.edit()
@@ -96,13 +101,13 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean(K_BLUR, s.glassBlurEnabled)
             .putInt(K_RADIUS, s.searchRadiusM)
             .putString(K_MAP_STYLE, s.mapStyle.name)
+            .putBoolean(K_PURE_MODE, s.pureMapMode)
+            .putString(K_WALKER, s.walkerAvatar.name)
             .putLong(K_BUDGET, s.monthlyBudgetCents)
             .putInt(K_BILLING_DAY, s.billingStartDay)
             .putBoolean(K_HAPTICS, s.hapticsEnabled)
-            .putString(K_A2UI_MODE, s.a2uiMode.name)
-            .putString(K_AGENT_URL, s.agentEndpointUrl)
-            .putString(K_AGENT_TOKEN, s.agentAuthToken)
-            .putBoolean(K_SHARE_NOTES, s.agentShareNotes)
+            .putString(K_PRIMARY_CURRENCY, s.primaryCurrency)
+            .putString(K_SECONDARY_CURRENCY, s.secondaryCurrency)
             .apply()
     }
 
@@ -118,12 +123,12 @@ class SettingsRepository private constructor(context: Context) {
         private const val K_BLUR = "glass_blur"
         private const val K_RADIUS = "search_radius"
         private const val K_MAP_STYLE = "map_style"
+        private const val K_PURE_MODE = "pure_map_mode"
+        private const val K_WALKER = "walker_avatar"
         private const val K_BUDGET = "monthly_budget_cents"
         private const val K_BILLING_DAY = "billing_start_day"
         private const val K_HAPTICS = "haptics"
-        private const val K_A2UI_MODE = "a2ui_mode"
-        private const val K_AGENT_URL = "agent_url"
-        private const val K_AGENT_TOKEN = "agent_token"
-        const val K_SHARE_NOTES = "agent_share_notes"
+        private const val K_PRIMARY_CURRENCY = "primary_currency"
+        private const val K_SECONDARY_CURRENCY = "secondary_currency"
     }
 }

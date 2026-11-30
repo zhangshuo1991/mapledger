@@ -78,6 +78,25 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
         return if (center != null) results.sortedBy { it.distanceM } else results
     }
 
+    override suspend fun searchNationwide(keyword: String): List<Place> {
+        val q = keyword.trim()
+        if (q.isEmpty()) return emptyList()
+        val collected = LinkedHashMap<String, Place>()
+        val widePoi = runCatching { keywordPoiSearch(q, null, "", radiusM = 0) }.getOrNull().orEmpty()
+        for (item in widePoi) {
+            val ll = item.latLonPoint ?: continue
+            val p = GeoPoint(ll.latitude, ll.longitude)
+            collected.putIfAbsent("amap:${item.poiId}", item.toPlace(p))
+        }
+        if (collected.size < 8) {
+            val tips = runCatching { inputTipsSearch(q, "") }.getOrNull().orEmpty()
+            for (t in tips) {
+                t.toPlace(null)?.let { collected.putIfAbsent(it.id, it) }
+            }
+        }
+        return collected.values.toList()
+    }
+
     private suspend fun keywordPoiSearch(
         keyword: String,
         center: GeoPoint?,
@@ -147,40 +166,50 @@ class AmapPlaceSearch(context: Context) : PlaceSearch {
     }
 
     override suspend fun describe(point: GeoPoint): Place {
-        val label = runCatching {
+        val (label, matchedCategory, country) = runCatching {
             withTimeout(12_000) {
-                suspendCancellableCoroutine<String> { cont ->
+                suspendCancellableCoroutine<Triple<String, Category, String>> { cont ->
                     val gs = GeocodeSearch(ctx)
                     gs.setOnGeocodeSearchListener(object : GeocodeSearch.OnGeocodeSearchListener {
                         override fun onRegeocodeSearched(r: RegeocodeResult?, code: Int) {
                             if (!cont.isActive) return
                             android.util.Log.i("MapLedger", "regeo callback code=$code")
                             val a = r?.regeocodeAddress
-                            val road = a?.streetNumber?.street?.takeIf { it.isNotBlank() }
-                                ?: a?.roads?.firstOrNull()?.name
+                            val nearPoi = a?.pois?.firstOrNull { !it.title.isNullOrBlank() && it.distance in 0..80 }
+                            val street = a?.streetNumber?.street?.takeIf { it.isNotBlank() }
+                            val number = a?.streetNumber?.number?.takeIf { it.isNotBlank() }
+                            val streetFull = street?.let { if (number != null) "$it$number" else it }
+                            val road = a?.roads?.firstOrNull { !it.name.isNullOrBlank() }?.name
                             val name = when {
-                                !a?.aois.isNullOrEmpty() -> a!!.aois.first().aoiName
-                                road != null -> "${road}附近"
-                                !a?.neighborhood.isNullOrBlank() -> a!!.neighborhood
-                                else -> a?.township ?: ""
+                                nearPoi != null -> nearPoi.title.orEmpty()
+                                !a?.aois.isNullOrEmpty() -> a!!.aois.first().aoiName.orEmpty()
+                                !a?.building.isNullOrBlank() -> a!!.building.orEmpty()
+                                streetFull != null -> streetFull
+                                road != null -> road
+                                !a?.neighborhood.isNullOrBlank() -> a!!.neighborhood.orEmpty()
+                                !a?.township.isNullOrBlank() -> a!!.township.orEmpty()
+                                else -> ""
                             }
-                            cont.resume(name.orEmpty())
+                            val cat = nearPoi?.let { AmapCategoryMapper.map(it.typeCode) } ?: Category.OTHER
+                            val iso = a?.countryCode.orEmpty()
+                            cont.resume(Triple(name, cat, iso))
                         }
                         override fun onGeocodeSearched(r: GeocodeResult?, code: Int) {}
                     })
                     gs.getFromLocationAsyn(RegeocodeQuery(LatLonPoint(point.lat, point.lng), 200f, GeocodeSearch.AMAP))
                 }
             }
-        }.getOrNull().orEmpty()
+        }.getOrNull() ?: Triple("", Category.OTHER, "")
         return Place(
             id = "pin:%.5f,%.5f".format(point.lat, point.lng),
-            name = label.ifBlank { "地图上的位置" },
-            typeName = "自选位置",
+            name = label.ifBlank { "%.5f, %.5f".format(point.lat, point.lng) },
+            typeName = "",
             typeCode = "",
-            category = Category.OTHER,
+            category = matchedCategory,
             point = point,
             distanceM = 0,
             isCustom = true,
+            countryCode = country,
         )
     }
 

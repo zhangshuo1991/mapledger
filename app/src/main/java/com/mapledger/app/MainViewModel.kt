@@ -1,11 +1,12 @@
 package com.mapledger.app
 
 import android.app.Application
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.mapledger.app.a2ui.*
 import com.mapledger.app.data.*
 import com.mapledger.app.map.LocationProvider
 import com.mapledger.app.map.amap.AmapLocationProvider
@@ -14,11 +15,16 @@ import com.mapledger.app.place.GeoPoint
 import com.mapledger.app.place.Place
 import com.mapledger.app.place.PlaceSearch
 import com.mapledger.app.place.PlaceSearchException
+import com.mapledger.app.ui.components.renderPersonaPosterPng
+import com.mapledger.app.widget.WidgetUpdater
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlin.math.atan2
+import kotlin.math.roundToInt
 
 @Immutable
 data class NearbyState(
@@ -37,30 +43,40 @@ data class SearchState(
 )
 
 @Immutable
-data class SavedEvent(val placeId: String, val amountCents: Long, val category: Category, val nonce: Long)
+data class SavedEvent(
+    val placeId: String,
+    val amountCents: Long,
+    val category: Category,
+    val nonce: Long,
+    val isOnline: Boolean = false,
+)
 
 @Immutable
 data class StoryUiState(
     val active: Boolean = false,
     val sampleMode: Boolean = false,
-    val loading: Boolean = false,
-    val loadingElapsedMs: Long = 0L,
-    val lastLoadMs: Long? = null,
-    val fromCache: Boolean = false,
-    val error: String? = null,
-    val surface: A2uiSurfaceState? = null,
+    val scope: FootprintScope = FootprintScope.MONTH,
+    val report: FootprintReport? = null,
     val routePoints: List<GeoPoint> = emptyList(),
     val animatedRoutePoints: List<GeoPoint> = emptyList(),
     val movingPoint: GeoPoint? = null,
+    val movingTransitMode: TransitMode? = null,
+    val movingFacingRight: Boolean = true,
+    val movingAngleRad: Float = 0f,
+    val movingAltitudeProgress: Float = 0.5f,
+    val walkTick: Int = 0,
     val highlightedPlaceIds: Set<String> = emptySet(),
     val replay: ReplayState? = null,
-    val isRemote: Boolean = false,
+    val revealTrigger: Int = 0,
 )
 
 sealed interface MapCommand {
     data class FlyTo(val point: GeoPoint, val zoom: Float? = 16.5f) : MapCommand
     data class FitBounds(val points: List<GeoPoint>) : MapCommand
+    data class FollowTrack(val point: GeoPoint, val zoom: Float, val tilt: Float = 38f) : MapCommand
+    data object ResetTilt : MapCommand
     data class ShareText(val text: String) : MapCommand
+    data class ShareImage(val uri: Uri) : MapCommand
     data class OpenPlace(val placeId: String) : MapCommand
 }
 
@@ -75,8 +91,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val search: PlaceSearch = AmapPlaceSearch(app)
     private val location: LocationProvider = AmapLocationProvider(app)
     private val settingsRepo = SettingsRepository.get(app)
-    private val a2uiClient = AmapA2uiBridge.client
-    private val a2uiCache = A2uiCache(app)
+    val fxStore = FxRateStore(app)
 
     val settings: StateFlow<AppSettings> = settingsRepo.settings
 
@@ -90,6 +105,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val allExpenses = dao.expenses().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val allSummaries = dao.placeSummaries().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val customPlaces = dao.customPlaces().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val expenses: StateFlow<List<Expense>> = periodBounds
         .flatMapLatest { (from, to) -> dao.expensesBetween(from, to) }
@@ -131,20 +147,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var currentCity: String = ""
     private var searchJob: Job? = null
     private var keywordJob: Job? = null
-    private var storyJob: Job? = null
-    private var tickerJob: Job? = null
     private var replayJob: Job? = null
     private var lastSearch: GeoPoint? = null
     private var lastRadius: Int = settings.value.searchRadiusM
-    private var cachedFingerprint: String? = null
 
     init {
         viewModelScope.launch {
             settings.map { it.searchRadiusM }.distinctUntilChanged().drop(1).collect { newRadius ->
                 lastRadius = newRadius
-                lastSearch?.let { searchAround(it, force = true) }
+                if (!settings.value.pureMapMode) lastSearch?.let { searchAround(it, force = true) }
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            fxStore.refreshIfStale()
+        }
+    }
+
+    fun refreshFxRates(onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = fxStore.refreshIfStale(force = true)
+            onDone(ok)
+        }
+    }
+
+    fun togglePureMapMode() {
+        val nextPure = !settings.value.pureMapMode
+        updateSettings { it.copy(pureMapMode = nextPure) }
+        if (!nextPure) {
+            (lastSearch ?: _myLocation.value)?.let { searchAround(it, force = true) }
+        }
+    }
+
+    fun cycleWalkerAvatar() {
+        updateSettings { it.copy(walkerAvatar = it.walkerAvatar.next()) }
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -165,15 +200,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _dateFilter.value = cur.shift(delta)
     }
 
-    /** Returns the location to center on (real fix, or default city). */
     suspend fun locate(hasPermission: Boolean): GeoPoint {
         if (!hasPermission) return DEFAULT_CITY
         _locating.value = true
-        val res = location.currentWithCity() ?: run {
-            Log.w("MapLedger", "locate timed out, retrying once")
-            location.currentWithCity()
-        }
-        Log.i("MapLedger", "locate -> ${res?.point ?: "fallback"} city=${res?.city.orEmpty()}")
+        val res = location.currentWithCity() ?: location.currentWithCity()
         _locating.value = false
         if (res != null) {
             _myLocation.value = res.point
@@ -183,6 +213,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun searchAround(center: GeoPoint, force: Boolean = false) {
+        if (!force && settings.value.pureMapMode) return
         val radius = settings.value.searchRadiusM
         val last = lastSearch
         if (!force && last != null && lastRadius == radius && last.distanceTo(center) < 120 && _nearby.value.error == null) return
@@ -193,46 +224,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             runCatching {
                 try { search.nearby(center, radius) }
-                catch (t: kotlinx.coroutines.TimeoutCancellationException) {
-                    Log.w("MapLedger", "nearby timeout, retrying once"); search.nearby(center, radius)
-                } catch (e: PlaceSearchException) {
+                catch (t: kotlinx.coroutines.TimeoutCancellationException) { search.nearby(center, radius) }
+                catch (e: PlaceSearchException) {
                     if (e.code !in 1800..1902) throw e
-                    Log.w("MapLedger", "nearby io error ${e.code}, retrying once"); delay(800); search.nearby(center, radius)
+                    delay(800); search.nearby(center, radius)
                 }
             }
                 .onSuccess { list ->
-                    Log.i("MapLedger", "nearby ${list.size} @ $center (r=$radius)")
-                    _nearby.value = NearbyState(false, list, null, center)
+                    val localCustom = customPlaces.value
+                        .filter { GeoPoint(it.lat, it.lng).distanceTo(center) <= radius.coerceAtLeast(800) }
+                        .map { it.toPlace(center) }
+                    val seen = localCustom.map { it.id }.toSet()
+                    _nearby.value = NearbyState(false, localCustom + list.filter { it.id !in seen }, null, center)
                 }
                 .onFailure { e ->
                     if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                    Log.w("MapLedger", "nearby failed: $e")
                     _nearby.value = NearbyState(false, emptyList(), formatSearchError(e), center)
                 }
         }
     }
 
     fun updateSearchQuery(query: String, anchorCenter: GeoPoint? = lastSearch) {
-        _searchState.update { it.copy(query = query, error = null) }
         keywordJob?.cancel()
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             _searchState.value = SearchState()
             return
         }
+        val biasPoint = _myLocation.value ?: anchorCenter ?: DEFAULT_CITY
+        val customMatches = customPlaces.value
+            .filter { it.name.contains(trimmed, ignoreCase = true) || it.address.contains(trimmed, ignoreCase = true) }
+            .map { it.toPlace(biasPoint) }
+        val onlineMatches = OnlineChannels.matchQuery(trimmed, allSummaries.value)
+        _searchState.update { it.copy(query = query, results = customMatches + onlineMatches, error = null) }
         keywordJob = viewModelScope.launch {
             delay(350)
             _searchState.update { it.copy(loading = true, error = null) }
-            val biasPoint = _myLocation.value ?: anchorCenter ?: DEFAULT_CITY
-            runCatching {
-                search.searchKeyword(trimmed, biasPoint, currentCity)
-            }
+            runCatching { search.searchKeyword(trimmed, biasPoint, currentCity) }
                 .onSuccess { list ->
-                    _searchState.update { it.copy(loading = false, results = list, error = null) }
+                    val seen = (customMatches + onlineMatches).map { it.id }.toSet()
+                    _searchState.update {
+                        it.copy(loading = false, results = customMatches + onlineMatches + list.filter { p -> p.id !in seen }, error = null)
+                    }
                 }
                 .onFailure { e ->
                     if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                    _searchState.update { it.copy(loading = false, results = emptyList(), error = formatSearchError(e)) }
+                    _searchState.update {
+                        if (customMatches.isNotEmpty() || onlineMatches.isNotEmpty()) {
+                            it.copy(loading = false, results = customMatches + onlineMatches, error = null)
+                        } else {
+                            it.copy(loading = false, results = emptyList(), error = formatSearchError(e))
+                        }
+                    }
                 }
         }
     }
@@ -249,13 +292,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else -> "地点加载失败 (${(e as PlaceSearchException).code})"
     }
 
-    suspend fun describe(point: GeoPoint): Place {
-        val p = search.describe(point)
-        if (p.name != "地图上的位置") return p
-        val near = _nearby.value.places.minByOrNull { it.point.distanceTo(point) }
-            ?.takeIf { it.point.distanceTo(point) < 150 }
-        return if (near != null) p.copy(name = "${near.name}附近") else p
-    }
+    suspend fun describe(point: GeoPoint): Place = search.describe(point)
 
     suspend fun placeById(id: String, name: String, point: GeoPoint): Place = search.byId(id, name, point)
 
@@ -271,31 +308,318 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         category: Category,
         createdAt: Long = System.currentTimeMillis(),
         note: String = "",
+        customName: String? = null,
+        hasCoord: Boolean = true,
+        currencyCode: String = settings.value.primaryCurrency,
+        installmentCount: Int = 1,
+        customPerPeriodOriginalCents: Long? = null,
     ) {
         viewModelScope.launch {
-            if (category != place.category || overrides.value.containsKey(place.id)) {
-                dao.upsertOverride(PlaceOverride(place.id, category.name))
+            val trimmedName = customName?.trim().orEmpty()
+            val resolvedName = trimmedName.ifEmpty { place.name }
+            val nameChanged = resolvedName != place.name
+            val effectiveHasCoord = if (place.isOnline) false else hasCoord
+            val resolvedId = when {
+                !effectiveHasCoord && !place.isOnline -> "unmapped:$resolvedName"
+                place.isCustom || nameChanged -> if (place.id.startsWith("custom:")) place.id
+                else "custom:$resolvedName@%.5f,%.5f".format(place.point.lat, place.point.lng)
+                else -> place.id
             }
-            dao.insert(
-                Expense(
-                    amountCents = amountCents,
-                    category = category.name,
-                    placeId = place.id,
-                    placeName = place.name,
-                    placeType = place.typeName,
-                    lat = place.point.lat,
-                    lng = place.point.lng,
-                    createdAt = createdAt,
-                    note = note.trim(),
+
+            if (category != place.category || overrides.value.containsKey(resolvedId)) {
+                dao.upsertOverride(PlaceOverride(resolvedId, category.name))
+            }
+            if ((place.isCustom || nameChanged) && effectiveHasCoord) {
+                dao.upsertCustomPlace(
+                    CustomPlace(
+                        placeId = resolvedId,
+                        name = resolvedName,
+                        category = category.name,
+                        lat = place.point.lat,
+                        lng = place.point.lng,
+                        address = place.address,
+                        createdAt = createdAt,
+                        lastUsedAt = createdAt,
+                    )
                 )
-            )
-            _saved.tryEmit(SavedEvent(place.id, amountCents, category, System.nanoTime()))
+            }
+
+            val primaryCur = CurrencyCatalog.normalize(settings.value.primaryCurrency)
+            val origCur = CurrencyCatalog.normalize(currencyCode)
+            val fx = fxStore.rate(origCur, primaryCur)
+            val n = installmentCount.coerceIn(1, 36)
+            val trimmedNote = note.trim()
+
+            if (n > 1) {
+                val plan = InstallmentEngine.computePlan(amountCents, n, customPerPeriodOriginalCents)
+                val groupId = java.util.UUID.randomUUID().toString()
+                val totalPrimaryFee = if (origCur == primaryCur) plan.feeCents else fxStore.convertCents(plan.feeCents, origCur, primaryCur)
+                val list = plan.perPeriodAmounts.mapIndexed { idx, periodOrig ->
+                    val primaryPeriod = if (origCur == primaryCur) periodOrig else fxStore.convertCents(periodOrig, origCur, primaryCur)
+                    Expense(
+                        amountCents = primaryPeriod,
+                        category = category.name,
+                        placeId = resolvedId,
+                        placeName = resolvedName,
+                        placeType = if (place.isCustom || nameChanged) "" else place.typeName,
+                        lat = if (effectiveHasCoord) place.point.lat else 0.0,
+                        lng = if (effectiveHasCoord) place.point.lng else 0.0,
+                        createdAt = InstallmentEngine.addMonths(createdAt, idx),
+                        note = trimmedNote,
+                        isOnline = place.isOnline,
+                        hasCoord = effectiveHasCoord,
+                        currencyCode = origCur,
+                        originalAmountCents = periodOrig,
+                        fxRateSnapshot = fx,
+                        installmentGroupId = groupId,
+                        installmentIndex = idx + 1,
+                        installmentTotal = n,
+                        installmentFeeCents = totalPrimaryFee,
+                        showOnMap = (idx == 0),
+                    )
+                }
+                dao.insertAll(list)
+                val firstAmount = list.firstOrNull()?.amountCents ?: amountCents
+                _saved.tryEmit(SavedEvent(resolvedId, firstAmount, category, System.nanoTime(), place.isOnline || !effectiveHasCoord))
+            } else {
+                val primaryAmount = if (origCur == primaryCur) amountCents else fxStore.convertCents(amountCents, origCur, primaryCur)
+                dao.insert(
+                    Expense(
+                        amountCents = primaryAmount,
+                        category = category.name,
+                        placeId = resolvedId,
+                        placeName = resolvedName,
+                        placeType = if (place.isCustom || nameChanged) "" else place.typeName,
+                        lat = if (effectiveHasCoord) place.point.lat else 0.0,
+                        lng = if (effectiveHasCoord) place.point.lng else 0.0,
+                        createdAt = createdAt,
+                        note = trimmedNote,
+                        isOnline = place.isOnline,
+                        hasCoord = effectiveHasCoord,
+                        currencyCode = origCur,
+                        originalAmountCents = amountCents,
+                        fxRateSnapshot = fx,
+                    )
+                )
+                _saved.tryEmit(SavedEvent(resolvedId, primaryAmount, category, System.nanoTime(), place.isOnline || !effectiveHasCoord))
+            }
+            WidgetUpdater.refresh(getApplication())
         }
     }
 
-    fun delete(e: Expense) = viewModelScope.launch { dao.delete(e); Log.i("MapLedger", "deleted expense ${e.id}") }
+    fun updateExpense(
+        existing: Expense,
+        amountCents: Long,
+        category: Category,
+        createdAt: Long,
+        note: String,
+        customName: String? = null,
+        currencyCode: String = existing.currencyCode,
+    ) {
+        if (amountCents <= 0L) return
+        viewModelScope.launch {
+            val primaryCur = CurrencyCatalog.normalize(settings.value.primaryCurrency)
+            val origCur = CurrencyCatalog.normalize(currencyCode)
+            val fx = fxStore.rate(origCur, primaryCur)
+            val primaryAmount = if (origCur == primaryCur) amountCents else fxStore.convertCents(amountCents, origCur, primaryCur)
+            val trimmedName = customName?.trim().orEmpty()
+            val resolvedName = trimmedName.ifEmpty { existing.placeName }
 
-    fun restore(e: Expense) = viewModelScope.launch { dao.insert(e); Log.i("MapLedger", "restored expense ${e.id}") }
+            if (category.name != existing.category) {
+                dao.upsertOverride(PlaceOverride(existing.placeId, category.name))
+            }
+            dao.updateExpense(
+                existing.copy(
+                    amountCents = primaryAmount,
+                    category = category.name,
+                    placeName = resolvedName,
+                    createdAt = createdAt,
+                    note = note.trim(),
+                    currencyCode = origCur,
+                    originalAmountCents = amountCents,
+                    fxRateSnapshot = fx,
+                )
+            )
+            WidgetUpdater.refresh(getApplication())
+            _saved.tryEmit(SavedEvent(existing.placeId, primaryAmount, category, System.nanoTime(), existing.isOnline || !existing.hasCoord))
+        }
+    }
+
+    suspend fun loadInstallmentGroup(groupId: String): List<Expense> =
+        if (groupId.isBlank()) emptyList() else dao.expensesByInstallmentGroup(groupId)
+
+    fun updateInstallmentAmount(
+        target: Expense,
+        newPerPeriodOriginalCents: Long,
+        applyToRemaining: Boolean,
+        onDone: () -> Unit = {},
+    ) {
+        if (newPerPeriodOriginalCents <= 0L || target.installmentGroupId.isBlank()) return
+        viewModelScope.launch {
+            val primaryCur = CurrencyCatalog.normalize(settings.value.primaryCurrency)
+            val group = dao.expensesByInstallmentGroup(target.installmentGroupId)
+            val targets = if (applyToRemaining) {
+                group.filter { it.installmentIndex >= target.installmentIndex }
+            } else {
+                group.filter { it.id == target.id }
+            }
+            for (item in targets) {
+                val primaryAmt = if (item.currencyCode.equals(primaryCur, true)) newPerPeriodOriginalCents
+                else (newPerPeriodOriginalCents * item.fxRateSnapshot).toLong().coerceAtLeast(1L)
+                dao.updateExpense(
+                    item.copy(
+                        originalAmountCents = newPerPeriodOriginalCents,
+                        amountCents = primaryAmt,
+                    )
+                )
+            }
+            WidgetUpdater.refresh(getApplication())
+            onDone()
+        }
+    }
+
+    fun updateInstallmentTotal(
+        groupId: String,
+        newTotal: Int,
+        perPeriodOriginalCents: Long,
+        onDone: () -> Unit = {},
+    ) {
+        val n = newTotal.coerceIn(2, 36)
+        if (groupId.isBlank() || perPeriodOriginalCents <= 0L) return
+        viewModelScope.launch {
+            val existing = dao.expensesByInstallmentGroup(groupId)
+            val base = existing.firstOrNull() ?: return@launch
+            val primaryCur = CurrencyCatalog.normalize(settings.value.primaryCurrency)
+            val primaryPer = if (base.currencyCode.equals(primaryCur, true)) perPeriodOriginalCents
+            else (perPeriodOriginalCents * base.fxRateSnapshot).toLong().coerceAtLeast(1L)
+
+            val updatedHead = existing.take(n).mapIndexed { idx, item ->
+                item.copy(
+                    installmentIndex = idx + 1,
+                    installmentTotal = n,
+                    originalAmountCents = perPeriodOriginalCents,
+                    amountCents = primaryPer,
+                    showOnMap = (idx == 0),
+                )
+            }
+            updatedHead.forEach { dao.updateExpense(it) }
+
+            if (existing.size > n) {
+                dao.deleteByIds(existing.drop(n).map { it.id })
+            } else if (existing.size < n) {
+                val tail = (existing.size until n).map { idx ->
+                    base.copy(
+                        id = 0L,
+                        createdAt = InstallmentEngine.addMonths(base.createdAt, idx),
+                        installmentIndex = idx + 1,
+                        installmentTotal = n,
+                        originalAmountCents = perPeriodOriginalCents,
+                        amountCents = primaryPer,
+                        showOnMap = false,
+                    )
+                }
+                dao.insertAll(tail)
+            }
+            WidgetUpdater.refresh(getApplication())
+            onDone()
+        }
+    }
+
+    fun settleInstallmentEarly(
+        groupId: String,
+        fromIndex: Int,
+        onDone: () -> Unit = {},
+    ) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            val group = dao.expensesByInstallmentGroup(groupId)
+            val target = group.firstOrNull { it.installmentIndex == fromIndex } ?: group.firstOrNull() ?: return@launch
+            val remaining = group.filter { it.installmentIndex >= target.installmentIndex }
+            if (remaining.size <= 1) {
+                onDone()
+                return@launch
+            }
+            val totalOrig = remaining.sumOf { it.effectiveOriginalCents }
+            val totalPrimary = remaining.sumOf { it.amountCents }
+            val prefixNote = if (target.note.isBlank()) "提前结清" else "${target.note} · 提前结清"
+            dao.updateExpense(
+                target.copy(
+                    originalAmountCents = totalOrig,
+                    amountCents = totalPrimary,
+                    installmentTotal = target.installmentIndex,
+                    note = prefixNote,
+                )
+            )
+            val idsToDrop = remaining.filter { it.id != target.id }.map { it.id }
+            if (idsToDrop.isNotEmpty()) dao.deleteByIds(idsToDrop)
+            WidgetUpdater.refresh(getApplication())
+            onDone()
+        }
+    }
+
+    fun deleteInstallmentGroup(groupId: String, onDone: () -> Unit = {}) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            dao.deleteByInstallmentGroup(groupId)
+            WidgetUpdater.refresh(getApplication())
+            onDone()
+        }
+    }
+
+    fun saveTransit(
+        mode: TransitMode,
+        origin: Place,
+        dest: Place,
+        tripCode: String,
+        amountCents: Long,
+        createdAt: Long,
+        note: String,
+    ) {
+        viewModelScope.launch {
+            val placeId = "transit:${mode.name}:${origin.name}->${dest.name}"
+            val primaryCur = CurrencyCatalog.normalize(settings.value.primaryCurrency)
+            dao.insert(
+                Expense(
+                    amountCents = amountCents,
+                    category = Category.TRANSPORT.name,
+                    placeId = placeId,
+                    placeName = origin.name,
+                    placeType = mode.label,
+                    lat = origin.point.lat,
+                    lng = origin.point.lng,
+                    createdAt = createdAt,
+                    note = note.trim(),
+                    isOnline = false,
+                    transitMode = mode.name,
+                    destPlaceName = dest.name,
+                    destLat = dest.point.lat,
+                    destLng = dest.point.lng,
+                    tripCode = tripCode.trim(),
+                    hasCoord = true,
+                    currencyCode = primaryCur,
+                    originalAmountCents = amountCents,
+                )
+            )
+            WidgetUpdater.refresh(getApplication())
+            _mapCommands.tryEmit(MapCommand.FitBounds(listOf(origin.point, dest.point)))
+            _saved.tryEmit(SavedEvent(placeId, amountCents, Category.TRANSPORT, System.nanoTime(), false))
+        }
+    }
+
+    suspend fun searchTransitHubs(query: String, mode: TransitMode): List<Place> =
+        runCatching { search.searchNationwide(query) }.getOrNull().orEmpty()
+
+    fun delete(e: Expense) = viewModelScope.launch {
+        dao.delete(e)
+        WidgetUpdater.refresh(getApplication())
+        Log.i("MapLedger", "deleted expense ${e.id}")
+    }
+
+    fun restore(e: Expense) = viewModelScope.launch {
+        dao.insert(e)
+        WidgetUpdater.refresh(getApplication())
+        Log.i("MapLedger", "restored expense ${e.id}")
+    }
 
     fun expensesAt(placeId: String) = dao.expensesAt(placeId)
 
@@ -303,256 +627,132 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearAllExpenses() = viewModelScope.launch {
         dao.clearExpenses()
-        a2uiCache.clear()
-        cachedFingerprint = null
+        dao.clearCustomPlaces()
+        WidgetUpdater.refresh(getApplication())
     }
 
     fun exportCsv(): String = LedgerExporter.exportToCsv(allExpenses.value)
 
     fun exportJson(): String = LedgerExporter.exportToJson(allExpenses.value)
 
-    // ---- Unified Cached A2UI Report + Animated Trajectory ----
+    // ---- Pure-Local 0ms Footprint Theater + Geodesic Transit Replay ----
 
-    fun openStory(forceRefresh: Boolean = false, sampleMode: Boolean = false) {
-        storyJob?.cancel()
-        tickerJob?.cancel()
+    fun openStory(scope: FootprintScope? = null, sampleMode: Boolean = false) {
         stopReplayLoop()
-
         val s = settings.value
-        val activeExpenses = if (sampleMode && allExpenses.value.isEmpty()) LocalA2uiDemoGenerator.sampleWalkExpenses() else allExpenses.value
-        val activeSummaries = if (sampleMode && allSummaries.value.isEmpty()) LocalA2uiDemoGenerator.sampleWalkSummaries(activeExpenses) else allSummaries.value
-        val fp = computeLedgerFingerprint(
-            expenses = activeExpenses,
-            mode = s.a2uiMode,
-            endpointUrl = s.agentEndpointUrl,
-            shareNotes = s.agentShareNotes,
+        val targetScope = scope ?: FootprintReportEngine.resolveInitialScope(allExpenses.value, s.billingStartDay)
+        val report = FootprintReportEngine.build(
+            allExpenses = allExpenses.value,
+            scope = targetScope,
+            billingStartDay = s.billingStartDay,
             sampleMode = sampleMode,
         )
-
-        if (!forceRefresh) {
-            // 1. In-memory cache hit
-            val curSurface = _story.value.surface
-            if (curSurface != null && cachedFingerprint == fp) {
-                val stops = buildReplayStops(activeExpenses, s.agentShareNotes)
-                val routePts = stops.map { it.point }
-                _story.update {
-                    it.copy(
-                        active = true,
-                        sampleMode = sampleMode,
-                        loading = false,
-                        fromCache = true,
-                        movingPoint = null,
-                        routePoints = routePts,
-                        animatedRoutePoints = routePts,
-                        replay = if (stops.isNotEmpty()) ReplayState(stops, 0, false) else null,
-                    )
-                }
-                if (routePts.isNotEmpty()) _mapCommands.tryEmit(MapCommand.FitBounds(routePts))
-                return
-            }
-            // 2. Persistent disk cache hit
-            val diskHit = a2uiCache.get(fp)
-            if (diskHit != null) {
-                var surfaces = emptyMap<String, A2uiSurfaceState>()
-                diskHit.rawLines.mapNotNull(A2uiParser::parseLine).forEach { msg ->
-                    surfaces = A2uiParser.applyMessage(surfaces, msg)
-                }
-                val surf = surfaces.values.lastOrNull()
-                if (surf != null) {
-                    cachedFingerprint = fp
-                    val stops = buildReplayStops(activeExpenses, s.agentShareNotes)
-                    val routePts = stops.map { it.point }
-                    _story.value = StoryUiState(
-                        active = true,
-                        sampleMode = sampleMode,
-                        loading = false,
-                        loadingElapsedMs = 0L,
-                        lastLoadMs = diskHit.elapsedMs,
-                        fromCache = true,
-                        surface = surf,
-                        routePoints = routePts,
-                        animatedRoutePoints = routePts,
-                        movingPoint = null,
-                        highlightedPlaceIds = stops.map { it.placeId }.toSet(),
-                        replay = if (stops.isNotEmpty()) ReplayState(stops, 0, false) else null,
-                        isRemote = diskHit.isRemote,
-                    )
-                    if (routePts.isNotEmpty()) _mapCommands.tryEmit(MapCommand.FitBounds(routePts))
-                    return
-                }
-            }
+        val pts = report.stops.flatMap { st ->
+            st.destPoint?.let { listOf(st.point, it) } ?: listOf(st.point)
         }
+        val canAutoPlay = report.stops.size >= 2 || report.stops.any { it.transitMode != null }
 
-        val useRemote = s.a2uiMode == A2uiMode.REMOTE_AGENT && s.agentEndpointUrl.isNotBlank() && activeExpenses.isNotEmpty()
-        val t0 = System.currentTimeMillis()
-        _story.update {
-            it.copy(
-                active = true,
-                sampleMode = sampleMode,
-                loading = true,
-                loadingElapsedMs = 0L,
-                fromCache = false,
-                error = null,
-                isRemote = useRemote,
-                movingPoint = null,
-                animatedRoutePoints = emptyList(),
-                routePoints = emptyList(),
-            )
+        _story.value = StoryUiState(
+            active = true,
+            sampleMode = sampleMode,
+            scope = targetScope,
+            report = report,
+            routePoints = pts,
+            animatedRoutePoints = if (canAutoPlay && pts.isNotEmpty()) listOf(pts.first()) else pts,
+            movingPoint = if (canAutoPlay) report.stops.firstOrNull()?.point else null,
+            highlightedPlaceIds = report.stops.map { it.placeId }.toSet(),
+            replay = if (report.stops.isNotEmpty()) {
+                ReplayState(report.stops, currentIndex = 0, playing = canAutoPlay, showHud = canAutoPlay)
+            } else null,
+            revealTrigger = _story.value.revealTrigger + 1,
+        )
+
+        if (canAutoPlay) {
+            startReplayLoop()
+        } else if (pts.isNotEmpty()) {
+            _mapCommands.tryEmit(MapCommand.FitBounds(pts))
         }
-
-        tickerJob = viewModelScope.launch {
-            while (true) {
-                delay(100)
-                _story.update { st -> if (st.loading) st.copy(loadingElapsedMs = System.currentTimeMillis() - t0) else st }
-            }
-        }
-
-        storyJob = viewModelScope.launch {
-            var rawLines: List<String>
-            var remoteUsed = false
-            if (useRemote) {
-                val req = AgentRequestContext(
-                    prompt = "unified_report",
-                    action = A2uiAction("story.unified"),
-                    surfaceId = "story_unified",
-                    expenses = activeExpenses,
-                    summaries = activeSummaries,
-                    center = lastSearch ?: _myLocation.value ?: DEFAULT_CITY,
-                    includeNotes = s.agentShareNotes,
-                )
-                val remoteResult = runCatching {
-                    a2uiClient.fetchRemoteRawLines(s.agentEndpointUrl, s.agentAuthToken, req)
-                }.getOrNull()?.takeIf { it.isNotEmpty() }
-
-                if (remoteResult != null) {
-                    rawLines = remoteResult
-                    remoteUsed = true
-                } else {
-                    rawLines = LocalA2uiDemoGenerator.generateUnified(
-                        expenses = activeExpenses,
-                        summaries = activeSummaries,
-                        includeNotes = s.agentShareNotes,
-                        useSampleWalk = sampleMode,
-                    ).rawLines
-                }
-            } else {
-                rawLines = LocalA2uiDemoGenerator.generateUnified(
-                    expenses = activeExpenses,
-                    summaries = activeSummaries,
-                    includeNotes = s.agentShareNotes,
-                    useSampleWalk = sampleMode,
-                ).rawLines
-            }
-
-            tickerJob?.cancel()
-            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
-
-            var surfaces = emptyMap<String, A2uiSurfaceState>()
-            rawLines.mapNotNull(A2uiParser::parseLine).forEach { msg ->
-                surfaces = A2uiParser.applyMessage(surfaces, msg)
-            }
-            val surf = surfaces.values.lastOrNull()
-            val stops = buildReplayStops(activeExpenses, s.agentShareNotes)
-            val routePts = stops.map { it.point }
-
-            if (activeExpenses.isNotEmpty() && surf != null) {
-                a2uiCache.put(CachedA2uiEntry(fp, rawLines, elapsed, remoteUsed, System.currentTimeMillis()))
-                cachedFingerprint = fp
-            }
-
-            _story.value = StoryUiState(
-                active = true,
-                sampleMode = sampleMode,
-                loading = false,
-                loadingElapsedMs = elapsed,
-                lastLoadMs = elapsed,
-                fromCache = false,
-                surface = surf,
-                routePoints = routePts,
-                animatedRoutePoints = routePts,
-                movingPoint = null,
-                highlightedPlaceIds = stops.map { it.placeId }.toSet(),
-                replay = if (stops.isNotEmpty()) ReplayState(stops, 0, false) else null,
-                isRemote = remoteUsed,
-            )
-
-            if (stops.size >= 2) {
-                delay(280)
-                startReplayLoop()
-            } else if (routePts.isNotEmpty()) {
-                _mapCommands.tryEmit(MapCommand.FitBounds(routePts))
-            }
-        }
-    }
-
-    fun refreshStory() {
-        openStory(forceRefresh = true, sampleMode = _story.value.sampleMode)
     }
 
     fun closeStory() {
-        storyJob?.cancel()
-        tickerJob?.cancel()
         stopReplayLoop()
-        _story.update {
-            it.copy(
-                active = false,
-                loading = false,
-                movingPoint = null,
-            )
-        }
+        _story.update { it.copy(active = false, movingPoint = null, movingTransitMode = null) }
+        _mapCommands.tryEmit(MapCommand.ResetTilt)
     }
 
-    fun handleA2uiAction(action: A2uiAction) {
-        when (action.name) {
-            "map.close_story" -> closeStory()
-            "demo.seed_preview" -> openStory(forceRefresh = false, sampleMode = true)
-            "map.flyTo" -> {
-                val lat = (action.context["lat"] as? Number)?.toDouble()
-                val lng = (action.context["lng"] as? Number)?.toDouble()
-                val zoom = (action.context["zoom"] as? Number)?.toFloat() ?: 16.5f
-                val placeId = action.context["placeId"] as? String
-                if (lat != null && lng != null) {
-                    _mapCommands.tryEmit(MapCommand.FlyTo(GeoPoint(lat, lng), zoom))
-                }
-                if (!placeId.isNullOrBlank()) {
-                    _story.update { it.copy(highlightedPlaceIds = setOf(placeId)) }
-                }
-            }
-            "map.fitRoute" -> {
-                stopReplayLoop()
-                val stopsPts = _story.value.replay?.stops?.map { it.point }.orEmpty()
-                val pts = stopsPts.ifEmpty { _story.value.routePoints }
-                _story.update { it.copy(animatedRoutePoints = pts, movingPoint = null) }
-                if (pts.isNotEmpty()) _mapCommands.tryEmit(MapCommand.FitBounds(pts))
-            }
-            "replay.play" -> startReplayLoop()
-            "replay.pause" -> stopReplayLoop()
-            "replay.restart" -> {
-                stopReplayLoop()
-                _story.update { st -> st.replay?.let { st.copy(replay = it.copy(currentIndex = 0, segmentProgress = 1f)) } ?: st }
-                startReplayLoop()
-            }
-            "replay.step" -> {
-                stopReplayLoop()
-                val delta = (action.context["delta"] as? Number)?.toInt() ?: 1
-                val cur = _story.value.replay ?: return
-                if (cur.stops.isEmpty()) return
-                val nextIdx = (cur.currentIndex + delta).mod(cur.stops.size)
-                jumpToReplayStop(nextIdx)
-            }
-            "replay.jumpTo" -> {
-                stopReplayLoop()
-                val idx = (action.context["index"] as? Number)?.toInt() ?: 0
-                jumpToReplayStop(idx)
-            }
-            "ledger.openPlace" -> {
-                val pid = action.context["placeId"] as? String ?: return
-                _mapCommands.tryEmit(MapCommand.OpenPlace(pid))
-            }
-            "share.text" -> {
-                val text = action.context["text"] as? String ?: return
-                _mapCommands.tryEmit(MapCommand.ShareText(text))
-            }
+    fun switchStoryScope(scope: FootprintScope) = openStory(scope = scope, sampleMode = false)
+    fun startSampleWalk() = openStory(scope = FootprintScope.ALL, sampleMode = true)
+    fun playStoryReplay() = startReplayLoop()
+    fun pauseStoryReplay() = stopReplayLoop()
+
+    fun stepStoryReplay(delta: Int) {
+        stopReplayLoop()
+        val cur = _story.value.replay ?: return
+        if (cur.stops.isEmpty()) return
+        val nextIdx = (cur.currentIndex + delta).mod(cur.stops.size)
+        jumpToReplayStop(nextIdx)
+    }
+
+    fun jumpToStoryStop(index: Int) {
+        stopReplayLoop()
+        jumpToReplayStop(index)
+    }
+
+    fun fitStoryRoute() {
+        stopReplayLoop()
+        val pts = _story.value.replay?.stops?.flatMap { st ->
+            st.destPoint?.let { listOf(st.point, it) } ?: listOf(st.point)
+        }.orEmpty().ifEmpty { _story.value.routePoints }
+        _story.update { st ->
+            st.copy(
+                replay = st.replay?.copy(showHud = false, playing = false),
+                animatedRoutePoints = st.replay?.stops?.map { it.point } ?: st.routePoints,
+                movingPoint = null,
+                movingTransitMode = null,
+            )
+        }
+        _mapCommands.tryEmit(MapCommand.ResetTilt)
+        if (pts.isNotEmpty()) _mapCommands.tryEmit(MapCommand.FitBounds(pts))
+    }
+
+    fun openPlaceFromStory(placeId: String) {
+        _mapCommands.tryEmit(MapCommand.OpenPlace(placeId))
+    }
+
+    fun shareStoryPoster(context: Context) {
+        val report = _story.value.report ?: return
+        val uri = renderPersonaPosterPng(context, report, settings.value.walkerAvatar)
+        if (uri != null) _mapCommands.tryEmit(MapCommand.ShareImage(uri))
+        else _mapCommands.tryEmit(MapCommand.ShareText(report.shareTextFallback))
+    }
+
+    private fun easeInOutCubic(t: Float): Float =
+        if (t < 0.5f) 4f * t * t * t else 1f - ((-2f * t + 2f).let { it * it * it }) / 2f
+
+    private fun zoomForDistance(meters: Double, mode: TransitMode?): Float = when (mode) {
+        TransitMode.FLIGHT -> when {
+            meters > 1_200_000 -> 4.6f
+            meters > 600_000 -> 5.6f
+            meters > 250_000 -> 6.8f
+            else -> 8.2f
+        }
+        TransitMode.TRAIN -> when {
+            meters > 600_000 -> 6.0f
+            meters > 200_000 -> 7.4f
+            meters > 60_000 -> 9.2f
+            else -> 11.2f
+        }
+        TransitMode.BUS -> when {
+            meters > 100_000 -> 8.8f
+            meters > 25_000 -> 10.8f
+            else -> 12.8f
+        }
+        null -> when {
+            meters < 350 -> 16.2f
+            meters < 1_200 -> 15.2f
+            meters < 3_500 -> 14.1f
+            meters < 12_000 -> 12.8f
+            else -> 11.4f
         }
     }
 
@@ -562,63 +762,126 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         replayJob?.cancel()
 
         val stops = rs.stops
-        val startIdx = if (rs.currentIndex >= stops.lastIndex) 0 else rs.currentIndex
+        val startIdx = if (rs.currentIndex >= stops.lastIndex && stops.size > 1) 0 else rs.currentIndex
 
         replayJob = viewModelScope.launch {
-            val firstStop = stops[startIdx]
-            _story.update {
-                it.copy(
-                    replay = rs.copy(currentIndex = startIdx, playing = true, segmentProgress = 1f),
-                    animatedRoutePoints = stops.take(startIdx + 1).map { s -> s.point },
-                    movingPoint = firstStop.point,
-                    highlightedPlaceIds = setOf(firstStop.placeId),
-                )
-            }
-            _mapCommands.tryEmit(MapCommand.FlyTo(firstStop.point, 16.0f))
-            delay(1700)
+            val drawnTrail = stops.take(startIdx + 1)
+                .flatMap { st -> st.destPoint?.let { listOf(st.point, it) } ?: listOf(st.point) }
+                .toMutableList()
+            _mapCommands.tryEmit(MapCommand.FollowTrack(stops[startIdx].point, 16.0f, tilt = 38f))
+            delay(1000)
 
-            for (leg in (startIdx + 1)..stops.lastIndex) {
-                val prevPt = stops[leg - 1].point
-                val nextStop = stops[leg]
-                val nextPt = nextStop.point
-                val steps = 20
-                for (step in 1..steps) {
-                    val linear = step.toFloat() / steps
-                    val eased = linear * linear * (3f - 2f * linear)
-                    val curPt = GeoPoint(
-                        prevPt.lat + (nextPt.lat - prevPt.lat) * eased,
-                        prevPt.lng + (nextPt.lng - prevPt.lng) * eased,
-                    )
-                    _story.update { st ->
-                        val curReplay = st.replay ?: return@update st
-                        st.copy(
-                            replay = curReplay.copy(currentIndex = leg - 1, playing = true, segmentProgress = eased),
-                            animatedRoutePoints = stops.take(leg).map { s -> s.point } + curPt,
-                            movingPoint = curPt,
+            for (idx in startIdx..stops.lastIndex) {
+                val stop = stops[idx]
+                val dest = stop.destPoint
+                val tm = stop.transitMode
+
+                if (idx > startIdx) {
+                    val prev = stops[idx - 1].destPoint ?: stops[idx - 1].point
+                    val facingRight = stop.point.lng >= prev.lng
+                    val distM = prev.distanceTo(stop.point)
+                    val legZoom = zoomForDistance(distM, null)
+                    val dLat = stop.point.lat - prev.lat
+                    val dLng = stop.point.lng - prev.lng
+                    val span = kotlin.math.hypot(dLat, dLng).coerceAtLeast(1e-7)
+                    val perpScale = if (distM > 60.0) 0.08 * (if (idx % 2 == 0) 1.0 else -1.0) else 0.0
+                    val ctrlLat = (prev.lat + stop.point.lat) * 0.5 + (-dLng / span) * (span * perpScale)
+                    val ctrlLng = (prev.lng + stop.point.lng) * 0.5 + (dLat / span) * (span * perpScale)
+
+                    val steps = 72
+                    for (step in 1..steps) {
+                        val t = easeInOutCubic(step.toFloat() / steps).toDouble()
+                        val u = 1.0 - t
+                        val pt = GeoPoint(
+                            u * u * prev.lat + 2 * u * t * ctrlLat + t * t * stop.point.lat,
+                            u * u * prev.lng + 2 * u * t * ctrlLng + t * t * stop.point.lng,
                         )
+                        drawnTrail.add(pt)
+                        _mapCommands.tryEmit(MapCommand.FollowTrack(pt, legZoom, tilt = 40f))
+                        _story.update { st ->
+                            val curRs = st.replay ?: return@update st
+                            st.copy(
+                                replay = curRs.copy(currentIndex = idx - 1, playing = true, showHud = true),
+                                animatedRoutePoints = drawnTrail.toList(),
+                                movingPoint = pt,
+                                movingTransitMode = null,
+                                movingFacingRight = facingRight,
+                                walkTick = if (step % 3 == 0) st.walkTick + 1 else st.walkTick,
+                            )
+                        }
+                        delay(34)
                     }
-                    delay(50)
                 }
 
                 _story.update { st ->
-                    val curReplay = st.replay ?: return@update st
+                    val curRs = st.replay ?: return@update st
                     st.copy(
-                        replay = curReplay.copy(currentIndex = leg, playing = true, segmentProgress = 1f),
-                        animatedRoutePoints = stops.take(leg + 1).map { s -> s.point },
-                        movingPoint = nextPt,
-                        highlightedPlaceIds = setOf(nextStop.placeId),
+                        replay = curRs.copy(currentIndex = idx, playing = true, showHud = true),
+                        animatedRoutePoints = drawnTrail.toList(),
+                        movingPoint = stop.point,
+                        movingTransitMode = tm,
+                        highlightedPlaceIds = setOf(stop.placeId),
                     )
                 }
-                _mapCommands.tryEmit(MapCommand.FlyTo(nextPt, 16.2f))
-                delay(2100)
+
+                if (tm != null && dest != null) {
+                    val distM = stop.point.distanceTo(dest)
+                    val transitZoom = zoomForDistance(distM, tm)
+                    val span = kotlin.math.hypot(dest.lat - stop.point.lat, dest.lng - stop.point.lng)
+                    val archFactor = when (tm) {
+                        TransitMode.FLIGHT -> 0.22
+                        TransitMode.TRAIN -> 0.10
+                        TransitMode.BUS -> 0.06
+                    }
+                    val ctrlLat = (stop.point.lat + dest.lat) * 0.5 + span * archFactor
+                    val ctrlLng = (stop.point.lng + dest.lng) * 0.5
+                    val steps = 78
+                    for (step in 1..steps) {
+                        val eased = easeInOutCubic(step.toFloat() / steps)
+                        val t = eased.toDouble()
+                        val u = 1.0 - t
+                        val pt = GeoPoint(
+                            u * u * stop.point.lat + 2 * u * t * ctrlLat + t * t * dest.lat,
+                            u * u * stop.point.lng + 2 * u * t * ctrlLng + t * t * dest.lng,
+                        )
+                        drawnTrail.add(pt)
+                        val dLat = 2 * u * (ctrlLat - stop.point.lat) + 2 * t * (dest.lat - ctrlLat)
+                        val dLng = 2 * u * (ctrlLng - stop.point.lng) + 2 * t * (dest.lng - ctrlLng)
+                        val angle = atan2(-dLat, dLng).toFloat()
+                        _mapCommands.tryEmit(MapCommand.FollowTrack(pt, transitZoom, tilt = 32f))
+                        _story.update { st ->
+                            st.copy(
+                                animatedRoutePoints = drawnTrail.toList(),
+                                movingPoint = pt,
+                                movingTransitMode = tm,
+                                movingAngleRad = angle,
+                                movingAltitudeProgress = eased,
+                            )
+                        }
+                        delay(36)
+                    }
+                    delay(950)
+                } else {
+                    _mapCommands.tryEmit(MapCommand.FollowTrack(stop.point, 16.0f, tilt = 36f))
+                    delay(1150)
+                }
+            }
+
+            val allPts = stops.flatMap { st -> st.destPoint?.let { listOf(st.point, it) } ?: listOf(st.point) }
+            if (allPts.isNotEmpty()) {
+                _mapCommands.tryEmit(MapCommand.ResetTilt)
+                _mapCommands.tryEmit(MapCommand.FitBounds(allPts))
+                delay(1100)
             }
 
             _story.update { st ->
-                val curReplay = st.replay ?: return@update st
+                val curRs = st.replay ?: return@update st
                 st.copy(
-                    replay = curReplay.copy(playing = false, segmentProgress = 1f),
-                    animatedRoutePoints = stops.map { s -> s.point },
+                    replay = curRs.copy(playing = false),
+                    animatedRoutePoints = drawnTrail.toList().ifEmpty { stops.map { it.point } },
                     movingPoint = null,
+                    movingTransitMode = null,
+                    revealTrigger = st.revealTrigger + 1,
                 )
             }
         }
@@ -628,7 +891,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         replayJob?.cancel()
         replayJob = null
         _story.update { st ->
-            st.replay?.let { st.copy(replay = it.copy(playing = false), movingPoint = null) } ?: st.copy(movingPoint = null)
+            st.replay?.let { st.copy(replay = it.copy(playing = false), movingPoint = null, movingTransitMode = null) }
+                ?: st.copy(movingPoint = null, movingTransitMode = null)
         }
     }
 
@@ -639,30 +903,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val stop = cur.stops[safeIdx]
         _story.update {
             it.copy(
-                replay = cur.copy(currentIndex = safeIdx, playing = false, segmentProgress = 1f),
+                replay = cur.copy(currentIndex = safeIdx, playing = false, showHud = true),
                 animatedRoutePoints = cur.stops.take(safeIdx + 1).map { s -> s.point },
                 movingPoint = null,
+                movingTransitMode = null,
                 highlightedPlaceIds = setOf(stop.placeId),
             )
         }
-        _mapCommands.tryEmit(MapCommand.FlyTo(stop.point, 16.4f))
+        val dest = stop.destPoint
+        if (dest != null) _mapCommands.tryEmit(MapCommand.FitBounds(listOf(stop.point, dest)))
+        else _mapCommands.tryEmit(MapCommand.FlyTo(stop.point, 16.4f))
     }
 
-    private fun buildReplayStops(list: List<Expense>, includeNotes: Boolean): List<ReplayStop> =
-        list.sortedBy { it.createdAt }.takeLast(20).map { e ->
-            ReplayStop(
-                expenseId = e.id,
-                placeId = e.placeId,
-                placeName = e.placeName,
-                category = Category.of(e.category),
-                amountCents = e.amountCents,
-                createdAt = e.createdAt,
-                note = if (includeNotes) e.note else "",
-                point = GeoPoint(e.lat, e.lng),
-            )
-        }
-}
-
-private object AmapA2uiBridge {
-    val client = A2uiClient()
+    private fun CustomPlace.toPlace(anchor: GeoPoint): Place = Place(
+        id = placeId,
+        name = name,
+        typeName = "",
+        typeCode = "",
+        category = Category.of(category),
+        point = GeoPoint(lat, lng),
+        distanceM = GeoPoint(lat, lng).distanceTo(anchor).roundToInt(),
+        address = address,
+        isCustom = true,
+        isOnline = false,
+    )
 }

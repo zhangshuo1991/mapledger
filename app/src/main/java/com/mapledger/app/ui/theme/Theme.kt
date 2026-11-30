@@ -12,6 +12,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.mapledger.app.data.AccentPreset
@@ -22,6 +24,7 @@ import com.mapledger.app.data.ThemeMode
 data class Palette(
     val accent: Color,
     val onAccent: Color,
+    val warning: Color,
     val bg: Color,
     val surface: Color,
     val surface2: Color,
@@ -41,51 +44,60 @@ data class Palette(
     val ambient3: Color,
 )
 
-fun paletteFor(dark: Boolean, accentPreset: AccentPreset = AccentPreset.BLUE): Palette {
+fun paletteFor(dark: Boolean, accentPreset: AccentPreset = AccentPreset.TERRACOTTA): Palette {
     val accent = Color(if (dark) accentPreset.darkColor else accentPreset.lightColor)
     return if (dark) {
+        val darkOnAccent = when (accentPreset) {
+            AccentPreset.TERRACOTTA,
+            AccentPreset.MINT,
+            AccentPreset.AMBER,
+            AccentPreset.ROSE -> Color(0xFF1F1612)
+            AccentPreset.BLUE -> Color.White
+        }
         Palette(
             accent = accent,
-            onAccent = Color.White,
-            bg = Color(0xFF0A0B0F),
-            surface = Color(0xFF17181E),
-            surface2 = Color(0xFF24262F),
-            text = Color(0xFFF5F6FA),
-            text2 = Color(0xFFA0A3B1),
-            text3 = Color(0xFF6B6E7D),
-            hairline = Color(0x22FFFFFF),
+            onAccent = darkOnAccent,
+            warning = Color(0xFFE5A445),
+            bg = Color(0xFF141311),
+            surface = Color(0xFF1F1D1A),
+            surface2 = Color(0xFF2B2824),
+            text = Color(0xFFF4EFE6),
+            text2 = Color(0xFFB3ABA0),
+            text3 = Color(0xFF91897D),
+            hairline = Color(0x20F4EFE6),
             scrim = Color(0x8C000000),
-            danger = Color(0xFFFF6369),
+            danger = Color(0xFFE56B67),
             dark = true,
-            glassBg = Color(0xB8181A22),
-            glassBgStrong = Color(0xD6161820),
-            glassBorderStart = Color(0x42FFFFFF),
-            glassBorderEnd = Color(0x14FFFFFF),
-            ambient1 = accent.copy(alpha = 0.24f),
-            ambient2 = Color(0xFF7C3AED).copy(alpha = 0.16f),
-            ambient3 = Color(0xFF0EA5E9).copy(alpha = 0.14f),
+            glassBg = Color(0xC41C1A17),
+            glassBgStrong = Color(0xE21A1815),
+            glassBorderStart = Color(0x3DF4EFE6),
+            glassBorderEnd = Color(0x14F4EFE6),
+            ambient1 = accent.copy(alpha = 0.20f),
+            ambient2 = Color(0xFF9C7B5C).copy(alpha = 0.14f),
+            ambient3 = Color(0xFF5C8272).copy(alpha = 0.12f),
         )
     } else {
         Palette(
             accent = accent,
             onAccent = Color.White,
-            bg = Color(0xFFF3F5FA),
-            surface = Color(0xFFFFFFFF),
-            surface2 = Color(0xFFEEF1F7),
-            text = Color(0xFF101218),
-            text2 = Color(0xFF5F6575),
-            text3 = Color(0xFF989EAE),
-            hairline = Color(0x16000000),
+            warning = Color(0xFFD97706),
+            bg = Color(0xFFF8F6F1),
+            surface = Color(0xFFFFFDF9),
+            surface2 = Color(0xFFEFECE4),
+            text = Color(0xFF1E1C18),
+            text2 = Color(0xFF686359),
+            text3 = Color(0xFF7D776C),
+            hairline = Color(0x162A241B),
             scrim = Color(0x52000000),
-            danger = Color(0xFFE5484D),
+            danger = Color(0xFFC84B47),
             dark = false,
-            glassBg = Color(0xBDFFFFFF),
-            glassBgStrong = Color(0xDCFFFFFF),
-            glassBorderStart = Color(0xCCFFFFFF),
-            glassBorderEnd = Color(0x3DFFFFFF),
-            ambient1 = accent.copy(alpha = 0.18f),
-            ambient2 = Color(0xFF8B5CF6).copy(alpha = 0.12f),
-            ambient3 = Color(0xFF06B6D4).copy(alpha = 0.12f),
+            glassBg = Color(0xD6FDFBF6),
+            glassBgStrong = Color(0xEEFFFDF9),
+            glassBorderStart = Color(0xE6FFFFFF),
+            glassBorderEnd = Color(0x45D6CEBE),
+            ambient1 = accent.copy(alpha = 0.15f),
+            ambient2 = Color(0xFFD6A87C).copy(alpha = 0.14f),
+            ambient3 = Color(0xFF7EA695).copy(alpha = 0.12f),
         )
     }
 }
@@ -100,6 +112,8 @@ val LocalHapticsEnabled = staticCompositionLocalOf { true }
 object Type {
     val hero = TextStyle(fontSize = 44.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp)
     val title = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+    val editorialTitle = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Serif, letterSpacing = (-0.2).sp)
+    val editorialQuote = TextStyle(fontSize = 13.sp, fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif)
     val headline = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
     val body = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal)
     val bodyStrong = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -110,7 +124,7 @@ object Type {
 @Composable
 fun MapLedgerTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    accent: AccentPreset = AccentPreset.BLUE,
+    accent: AccentPreset = AccentPreset.TERRACOTTA,
     blurEnabled: Boolean = true,
     hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit,
@@ -130,8 +144,23 @@ fun MapLedgerTheme(
             isAppearanceLightNavigationBars = !dark
         }
     }
-    val scheme = if (dark) darkColorScheme(primary = p.accent, background = p.bg, surface = p.surface)
-    else lightColorScheme(primary = p.accent, background = p.bg, surface = p.surface)
+    val scheme = if (dark) darkColorScheme(
+        primary = p.accent,
+        onPrimary = p.onAccent,
+        background = p.bg,
+        surface = p.surface,
+        surfaceContainerHigh = p.surface2,
+        onSurface = p.text,
+        onSurfaceVariant = p.text2,
+    ) else lightColorScheme(
+        primary = p.accent,
+        onPrimary = p.onAccent,
+        background = p.bg,
+        surface = p.surface,
+        surfaceContainerHigh = p.surface2,
+        onSurface = p.text,
+        onSurfaceVariant = p.text2,
+    )
     CompositionLocalProvider(
         LocalPalette provides p,
         LocalBlurEnabled provides blurEnabled,
